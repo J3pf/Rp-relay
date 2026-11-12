@@ -7,6 +7,9 @@ Implementación canónica de los esquemas: `rp-relay/packages/protocol` (TypeBox
 `@j3pf/rp-protocol`. La app Android replica los tipos en Kotlin y se valida contra los **fixtures JSON**
 de `rp-relay/packages/protocol/fixtures/*.json` (tests de contrato en los tres repos).
 
+> Cifrado de extremo a extremo y modo directo: [PROTOCOLO-V2.md](PROTOCOLO-V2.md). Es una enmienda
+> aditiva: todo lo nuevo es opcional, se activa con la capacidad `enc1` y no cambia ningún campo v1.
+
 ## 1. Transporte
 
 | Canal | URL | Quién | Auth |

@@ -11,6 +11,7 @@ Relay autoalojable (Ubuntu Server) que conecta tus agentes Pi (y sesiones extern
 | [docs/RESILIENCIA.md](docs/RESILIENCIA.md) | Escalabilidad, resiliencia e independencia total (push sin Google, entrega interactiva sin herdr, Linux/Windows) |
 | [docs/COMPATIBILIDAD.md](docs/COMPATIBILIDAD.md) | herdr, gentle-ai, gentle-shell/gentle-pi y separación por PC: hechos verificados y matriz requisito × entorno |
 | [docs/PROTOCOLO.md](docs/PROTOCOLO.md) | **Contrato** de red Plugin ⇄ Relay ⇄ App (WS, HTTP, push) |
+| [docs/PROTOCOLO-V2.md](docs/PROTOCOLO-V2.md) | Enmienda aditiva: cifrado de extremo a extremo (`enc1`) y modo directo sin relay |
 | [docs/PLAN-RELAY.md](docs/PLAN-RELAY.md) | Plan detallado del relay: stack, datos, lógica, instalación en Ubuntu, Firebase, tests, tareas (con estado) y notas de implementación |
 | [docs/INSTALACION.md](docs/INSTALACION.md) | Instalación (nativa, TLS integrado, Docker, Tailscale), configuración, Firebase, CLI y operación |
 
