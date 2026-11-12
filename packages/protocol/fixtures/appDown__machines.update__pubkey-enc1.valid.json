@@ -1,0 +1,23 @@
+{
+  "v": 1,
+  "t": "machines.update",
+  "ts": 1760342400000,
+  "d": {
+    "upsert": [
+      {
+        "machineId": "01JA0000000000000000000001",
+        "name": "Portátil personal",
+        "context": "personal",
+        "color": "#4F7DF3",
+        "icon": null,
+        "online": true,
+        "agentCount": 2,
+        "openPromptCount": 1,
+        "hostOnline": false,
+        "pubkey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7m2Vb3Q0m9pK1sT4uW8xY6zA5cB0dEfGhIjKlMnOpQrStUvWxYz0123456789AbCdEfGhIjKlMnOpQrStU",
+        "caps": ["enc1"]
+      }
+    ],
+    "remove": []
+  }
+}

@@ -2,6 +2,7 @@ export * from "./agent.js";
 export * from "./app.js";
 export * from "./common.js";
 export * from "./constants.js";
+export * from "./e2e.js";
 export * from "./envelope.js";
 export * from "./host.js";
 export * from "./http.js";

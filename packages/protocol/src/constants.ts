@@ -1,5 +1,5 @@
 /** Versión actual del protocolo y la mínima que el relay acepta (PROTOCOLO §3.3: actual y anterior). */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = 1;
 
 /** Códigos de cierre WebSocket (PROTOCOLO §1). */

@@ -12,6 +12,7 @@ import {
 	UserMessageBody,
 } from "./common.js";
 import { MAX_PREVIEW_CHARS } from "./constants.js";
+import { Caps, PubKey } from "./e2e.js";
 
 export const MachineSummary = Type.Object({
 	machineId: Id,
@@ -25,6 +26,9 @@ export const MachineSummary = Type.Object({
 	hostOnline: Type.Boolean(),
 	relayId: Type.Optional(Type.String()),
 	quotas: Type.Optional(Type.Array(MachineQuota)),
+	/** Clave pública P-256 de la máquina (PROTOCOLO-V2 §7). Sólo pública. */
+	pubkey: Type.Optional(PubKey),
+	caps: Type.Optional(Caps),
 });
 export type MachineSummary = Static<typeof MachineSummary>;
 
@@ -60,6 +64,7 @@ export const AgentSummary = Type.Object({
 	contextWindow: OptNullable(Type.Integer({ minimum: 0 })),
 	contextPercent: OptNullable(Type.Integer({ minimum: 0, maximum: 100 })),
 	devPorts: Type.Optional(Type.Array(DevPort, { maxItems: 16 })),
+	caps: Type.Optional(Caps),
 });
 export type AgentSummary = Static<typeof AgentSummary>;
 
@@ -124,6 +129,7 @@ export const AppWelcome = Type.Object({
 	relayId: Type.Optional(Type.String()),
 	relayName: Type.Optional(Type.String()),
 	serverTime: Type.Optional(Type.Number()),
+	caps: Type.Optional(Caps),
 });
 export const AgentHistory = Type.Object({
 	agentId: Id,

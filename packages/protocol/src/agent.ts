@@ -13,6 +13,7 @@ import {
 	UserMessageAck,
 	UserMessageBody,
 } from "./common.js";
+import { Caps } from "./e2e.js";
 
 // ---- Plugin → Relay (PROTOCOLO §4) ----
 
@@ -79,6 +80,7 @@ export const AgentWelcome = Type.Object({
 	lastSeq: Nullable(Type.Integer({ minimum: 0 })),
 	pendingAnswers: Type.Array(AnswerBody),
 	relayId: Type.Optional(Type.String()),
+	caps: Type.Optional(Caps),
 });
 export type AgentWelcome = Static<typeof AgentWelcome>;
 

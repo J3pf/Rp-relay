@@ -1,0 +1,22 @@
+{
+  "v": 1,
+  "t": "machines.update",
+  "ts": 1760342400000,
+  "d": {
+    "upsert": [
+      {
+        "machineId": "01JA0000000000000000000001",
+        "name": "Portátil personal",
+        "context": "personal",
+        "color": "#4F7DF3",
+        "icon": null,
+        "online": true,
+        "agentCount": 0,
+        "openPromptCount": 0,
+        "hostOnline": false,
+        "pubkey": "no-es-una-clave+con/caracteres-invalidos-y-ademas-corta"
+      }
+    ],
+    "remove": []
+  }
+}
