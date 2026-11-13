@@ -43,6 +43,20 @@ Objeto que sustituye a un campo de texto en claro:
   impide reutilizar un ciphertext en otro mensaje, otro tipo o en sentido contrario (reflejo).
 - Fallo de autenticación ⇒ el mensaje se descarta y se registra; nunca se muestra texto vacío como si fuera bueno.
 
+Valores exactos de `t` e `id` (lo que hace interoperable a la máquina con la app; una discrepancia hace que
+el descifrado falle, así que se fijan aquí):
+
+| Campo sellado | `t` | `id` |
+|---|---|---|
+| `prompt.open`: `title`, `message`, `options[].label` | `prompt.open` | `promptId` |
+| `prompt.settled.preview` | `prompt.settled` | `promptId` |
+| `agent.event.text` / `preview` / `detail` | `agent.event` | — (cadena vacía) |
+| `agent.snapshot[].lastPreview` | `agent.snapshot` | `seq` del mensaje |
+| cuerpo de push (objeto `PushPromptBody`) | `push` | `promptId` |
+| `user.message.text` | `user.message` | `clientMsgId` |
+
+`keyIdEmisor` es siempre el `k` que viaja dentro del propio objeto sellado.
+
 ## 4. Campos que pasan a `string | sealed`
 
 Aditivo: las uniones aceptan la cadena en claro (v1) y el objeto sellado. Un cliente que no anuncia `enc1`
