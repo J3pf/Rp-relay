@@ -1,5 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { Danger, Id, Option, OptNullable, PromptCategory, PromptKind } from "./common.js";
+import { SealedText } from "./e2e.js";
 
 export const PushKind = Type.Union([
 	Type.Literal("prompt"),
@@ -21,9 +22,10 @@ export const PushPromptBody = Type.Object({
 	machineContext: Type.String(),
 	kind: PromptKind,
 	category: PromptCategory,
-	title: Type.String(),
-	message: OptNullable(Type.String({ maxLength: 500 })),
-	options: Type.Array(Type.Pick(Option, ["id", "label"])),
+	/** Texto en claro (v1) o sellado para el dispositivo (v2, PROTOCOLO-V2 §10). */
+	title: SealedText,
+	message: OptNullable(SealedText),
+	options: Type.Array(Type.Object({ id: Type.String(), label: SealedText })),
 	allowFreeText: Type.Boolean(),
 	danger: Type.Optional(Danger),
 	redacted: Type.Optional(Type.Boolean()),

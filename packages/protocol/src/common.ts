@@ -1,4 +1,5 @@
 import { type Static, type TSchema, Type } from "@sinclair/typebox";
+import { SealedText } from "./e2e.js";
 
 export const Nullable = <T extends TSchema>(t: T) => Type.Union([t, Type.Null()]);
 export const OptNullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
@@ -31,7 +32,8 @@ export type MachineQuota = Static<typeof MachineQuota>;
 
 export const Option = Type.Object({
 	id: Type.String(),
-	label: Type.String(),
+	/** Texto en claro (v1) o sellado (v2, PROTOCOLO-V2 §4). */
+	label: SealedText,
 	description: Type.Optional(Type.String()),
 	preview: Type.Optional(Type.String()),
 });
@@ -49,13 +51,13 @@ export const Question = Type.Object({
 export const Answer = Type.Union([
 	Type.Object({ optionIds: Type.Array(Type.String()) }),
 	Type.Object({ confirmed: Type.Boolean() }),
-	Type.Object({ text: Type.String() }),
+	Type.Object({ text: SealedText }),
 	Type.Object({ cancelled: Type.Boolean() }),
 	Type.Object({
 		answers: Type.Array(
 			Type.Union([
 				Type.Object({ questionIndex: Type.Integer({ minimum: 0 }), optionIds: Type.Array(Type.String()) }),
-				Type.Object({ questionIndex: Type.Integer({ minimum: 0 }), text: Type.String() }),
+				Type.Object({ questionIndex: Type.Integer({ minimum: 0 }), text: SealedText }),
 			]),
 			{ minItems: 1 },
 		),
@@ -92,8 +94,8 @@ export const PromptOpen = Type.Object({
 	agentId: Type.Optional(Id),
 	kind: PromptKind,
 	category: PromptCategory,
-	title: Type.String(),
-	message: OptNullable(Type.String()),
+	title: SealedText,
+	message: OptNullable(SealedText),
 	options: Type.Optional(Type.Array(Option)),
 	allowFreeText: Type.Optional(Type.Boolean()),
 	placeholder: OptNullable(Type.String()),
@@ -177,7 +179,8 @@ export const Method = Type.Union([
 export const UserMessageBody = Type.Object({
 	clientMsgId: Id,
 	deviceId: Type.Optional(Id),
-	text: Type.String(),
+	/** Texto en claro (v1) o sellado (v2, PROTOCOLO-V2 §4). */
+	text: SealedText,
 	attachments: Type.Optional(Type.Array(Attachment)),
 	delivery: Type.Optional(Delivery),
 	method: Type.Optional(Method),

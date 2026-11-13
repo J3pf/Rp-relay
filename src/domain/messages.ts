@@ -3,10 +3,12 @@ import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
 import { RelayError } from "../util/errors.js";
 
+import type { SealedText } from "@j3pf/rp-protocol";
+
 export interface SendUserMessage {
 	agentId: string;
 	clientMsgId: string;
-	text: string;
+	text: SealedText;
 	attachments?: Attachment[];
 	delivery?: "auto" | "steer" | "followUp";
 	method?: "auto" | "api" | "interactive" | "herdr";

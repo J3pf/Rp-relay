@@ -273,7 +273,11 @@ export class PushDispatcher {
 			kind: prompt.kind,
 			category: prompt.category,
 			title: redacted ? prompt.agentLabel : prompt.title,
-			message: redacted ? null : prompt.message ? prompt.message.slice(0, 500) : null,
+			message: redacted
+				? null
+				: typeof prompt.message === "string"
+					? prompt.message.slice(0, 500) || null
+					: (prompt.message ?? null),
 			options:
 				redacted || prompt.kind === "questionnaire" || !buttons
 					? []
