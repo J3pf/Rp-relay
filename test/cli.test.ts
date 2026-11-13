@@ -142,6 +142,33 @@ describe("CLI sin el relay en marcha", () => {
 		expect((await cli(["pair", "device", "--no-qr"], env)).out).not.toMatch(/[▀▄█]/);
 	});
 
+	it("pair ... --json devuelve datos legibles por una máquina, sin QR ni prosa", async () => {
+		const dev = await cli(["pair", "device", "--json"], env);
+		expect(dev.code).toBe(0);
+		const devJson = JSON.parse(dev.out);
+		expect(devJson.uri).toBe(`rp://pair?u=${encodeURIComponent(`http://127.0.0.1:${port}`)}&c=${devJson.code}`);
+		expect(devJson.code).toMatch(/^[0-9A-Z]{8}$/);
+		expect(typeof devJson.expiresAt).toBe("string");
+		expect(dev.out).not.toMatch(/[▀▄█]/);
+		expect(dev.out).not.toContain("Código:");
+
+		const mach = await cli(["pair", "machine", "--json", "--name", "PC JSON"], env);
+		expect(mach.code).toBe(0);
+		const machJson = JSON.parse(mach.out);
+		expect(machJson.code).toMatch(/^[0-9A-Z]{8}$/);
+		expect(machJson.relayUrl).toBe(`http://127.0.0.1:${port}`);
+		expect(mach.out).not.toContain("/rp pair");
+	});
+
+	it("qr pinta el QR de cualquier texto en el terminal", async () => {
+		const uri = "rp://pair?u=https%3A%2F%2Fx.trycloudflare.com&c=ABCD2345&k=direct&f=abc";
+		const r = await cli(["qr", uri], env);
+		expect(r.code).toBe(0);
+		expect(r.out).toMatch(/[▀▄█]/);
+		expect(r.out).not.toContain(uri); // sólo el QR, sin volcar el texto
+		expect((await cli(["qr"], env)).code).toBe(1);
+	});
+
 	it("pair machine con nombre/contexto: instrucción para Pi y datos aplicados al emparejar", async () => {
 		const r = await cli(["pair", "machine", "--name", "PC Empresa", "--context", "work"], env);
 		expect(r.out).toContain(`/rp pair http://127.0.0.1:${port} `);

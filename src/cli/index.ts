@@ -16,9 +16,10 @@ Uso: rp-relay <comando> [opciones]
 
   init                       crea config, directorio de datos y base de datos
   serve                      arranca el servidor (lo usa systemd)
-  pair device                código + QR para emparejar el teléfono
-  pair machine [--name N] [--context personal|work]
+  pair device [--no-qr|--json]  código + QR para emparejar el teléfono
+  pair machine [--name N] [--context personal|work] [--json]
                              código para emparejar una PC (en Pi: /rp pair <url> <código>)
+  qr <texto>                 pinta el QR de cualquier texto (lo usa el modo directo)
   machines list|set <id> [--name --context --color]|revoke <id>
   devices list|revoke <id>
   push test [deviceId]       envía una notificación de prueba
@@ -56,6 +57,10 @@ async function main(): Promise<void> {
 		}
 		case "pair":
 			return pair(rest);
+		case "qr": {
+			const { qr } = await import("./qr.js");
+			return qr(rest);
+		}
 		case "machines":
 			return machines(rest);
 		case "devices":

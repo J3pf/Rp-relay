@@ -128,7 +128,9 @@ El cuerpo de cada push se cifra con AES‑256‑GCM con una clave por dispositiv
 | `rp-relay init` | Crea config, `dataDir`, DB y migra (interactivo o con flags `--yes --public-url … --name … --data-dir … --port … --fcm-file … --tls-cert/--tls-key | --acme-domain/--acme-email`) |
 | `rp-relay serve` | Arranca el servidor (lo usa systemd) |
 | `rp-relay pair device` | Código de 10 min + QR en la terminal: `rp://pair?u=<publicUrl>&c=<código>` |
-| `rp-relay pair machine [--name N] [--context personal\|work]` | Código para una PC; en Pi: `/rp pair <publicUrl> <código>` |
+| `rp-relay pair machine [--name N] [--context personal\|work] [--json]` | Código para una PC; en Pi: `/rp pair <publicUrl> <código>` |
+| `rp-relay pair device --json` | Igual que `pair device` pero imprime `{code, uri, expiresAt, relayUrl}` sin QR ni prosa (lo usa el modo directo del plugin) |
+| `rp-relay qr <texto>` | Pinta el QR de cualquier texto en la terminal; el plugin lo usa para el QR v2 sin añadir dependencias |
 | `rp-relay machines list \| set <id> --name/--context/--color \| revoke <id>` | Gestión de PCs (con el relay en marcha se difunde a las apps y se cortan las conexiones) |
 | `rp-relay devices list \| revoke <id>` | Gestión de dispositivos |
 | `rp-relay push test [deviceId]` | Notificación de prueba por los canales activos |

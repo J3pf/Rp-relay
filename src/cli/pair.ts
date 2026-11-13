@@ -20,7 +20,12 @@ export async function pair(argv: string[]): Promise<void> {
 		throw new Error("uso: rp-relay pair device | pair machine [--name N] [--context personal|work]");
 	const { values } = parseArgs({
 		args: argv.slice(1),
-		options: { name: { type: "string" }, context: { type: "string" }, "no-qr": { type: "boolean" } },
+		options: {
+			name: { type: "string" },
+			context: { type: "string" },
+			"no-qr": { type: "boolean" },
+			json: { type: "boolean" },
+		},
 	});
 	const { config, repos, close } = open();
 	try {
@@ -31,6 +36,15 @@ export async function pair(argv: string[]): Promise<void> {
 			kind === "machine" ? { name: values.name, context: values.context } : undefined,
 		);
 		const url = config.publicUrl.replace(/\/$/, "");
+		// Salida legible por máquina (la usa el modo directo del plugin para pintar el QR con extras v2).
+		if (values.json) {
+			const payload =
+				kind === "device"
+					? { code, uri: `rp://pair?u=${encodeURIComponent(url)}&c=${code}`, expiresAt: new Date(expiresAt).toISOString(), relayUrl: url }
+					: { code, expiresAt: new Date(expiresAt).toISOString(), relayUrl: url };
+			console.log(JSON.stringify(payload));
+			return;
+		}
 		if (kind === "device") {
 			const uri = `rp://pair?u=${encodeURIComponent(url)}&c=${code}`;
 			if (!values["no-qr"]) await showQr(uri);
