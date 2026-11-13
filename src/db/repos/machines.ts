@@ -11,6 +11,7 @@ export interface MachineRow {
 	quiet_hours: string | null;
 	host_info: string | null;
 	quotas: string | null;
+	pubkey: string | null;
 	created_at: number;
 	last_seen_at: number | null;
 	revoked_at: number | null;
@@ -28,13 +29,21 @@ const PALETTE = ["#4F7DF3", "#E5703A", "#3DAA6D", "#B05CE0", "#D9A21B", "#E0507A
 
 export class MachinesRepo {
 	constructor(private db: DB) {}
-	insert(m: { id: string; name: string; hostname: string; tokenHash: Buffer; context: string; now: number }): void {
+	insert(m: {
+		id: string;
+		name: string;
+		hostname: string;
+		tokenHash: Buffer;
+		context: string;
+		now: number;
+		pubkey?: string | null;
+	}): void {
 		const count = (stmt(this.db, "SELECT COUNT(*) AS n FROM machines").get() as { n: number }).n;
 		const color = m.context === "work" ? "#E5703A" : PALETTE[count % PALETTE.length]!;
 		stmt(
 			this.db,
-			"INSERT INTO machines(id,name,hostname,token_hash,context,color,created_at,last_seen_at) VALUES (?,?,?,?,?,?,?,?)",
-		).run(m.id, m.name, m.hostname, m.tokenHash, m.context, color, m.now, m.now);
+			"INSERT INTO machines(id,name,hostname,token_hash,context,color,created_at,last_seen_at,pubkey) VALUES (?,?,?,?,?,?,?,?,?)",
+		).run(m.id, m.name, m.hostname, m.tokenHash, m.context, color, m.now, m.now, m.pubkey ?? null);
 	}
 	byTokenHash(hash: Buffer): MachineRow | undefined {
 		return stmt(this.db, "SELECT * FROM machines WHERE token_hash=?").get(hash) as MachineRow | undefined;
@@ -77,6 +86,9 @@ export class MachinesRepo {
 	}
 	setHostInfo(id: string, info: unknown | null): void {
 		stmt(this.db, "UPDATE machines SET host_info=? WHERE id=?").run(info === null ? null : JSON.stringify(info), id);
+	}
+	setPubkey(id: string, pubkey: string | null): void {
+		stmt(this.db, "UPDATE machines SET pubkey=? WHERE id=?").run(pubkey, id);
 	}
 	setQuotas(id: string, quotas: unknown | null): void {
 		stmt(this.db, "UPDATE machines SET quotas=? WHERE id=?").run(quotas === null ? null : JSON.stringify(quotas), id);

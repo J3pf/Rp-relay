@@ -123,7 +123,16 @@ export class AgentService {
 		conn.send(
 			envelope(
 				"agent.welcome",
-				{ serverTime: now, lastSeq: epochChanged ? null : row.last_seq, pendingAnswers, relayId: repos.meta.relayId() },
+				{
+					serverTime: now,
+					lastSeq: epochChanged ? null : row.last_seq,
+					pendingAnswers,
+					relayId: repos.meta.relayId(),
+					devices: repos.devices
+						.active()
+						.filter((d) => d.pubkey)
+						.map((d) => ({ deviceId: d.id, pubkey: d.pubkey as string, caps: ["enc1"] })),
+				},
 				reqId ? { re: reqId } : {},
 			),
 		);

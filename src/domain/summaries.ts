@@ -1,3 +1,4 @@
+import { CAP_ENC } from "@j3pf/rp-protocol";
 import type {
 	AgentSummary,
 	ArchivedAgentSummary,
@@ -112,6 +113,8 @@ export class Summaries {
 			hostOnline,
 			relayId: repos.meta.relayId(),
 			quotas: quotas ?? undefined,
+			pubkey: m.pubkey ?? undefined,
+			caps: m.pubkey ? [CAP_ENC] : undefined,
 		};
 	}
 

@@ -24,7 +24,7 @@ export class PairingService {
 		return { code, expiresAt };
 	}
 
-	pairDevice(req: { code: string; name: string; fcmToken?: string | null }) {
+	pairDevice(req: { code: string; name: string; fcmToken?: string | null; pubkey?: string }) {
 		const row = this.repos.pairing.consume(hashToken(normalizeCode(req.code)), "device", Date.now());
 		if (!row) throw new RelayError("unauthorized", "código de emparejamiento inválido, usado o caducado");
 		const deviceId = ulid();
@@ -36,6 +36,7 @@ export class PairingService {
 			tokenHash: hashToken(deviceToken),
 			pushKey,
 			fcmToken: req.fcmToken ?? null,
+			pubkey: req.pubkey ?? null,
 			now: Date.now(),
 		});
 		return {
@@ -47,7 +48,7 @@ export class PairingService {
 		};
 	}
 
-	pairMachine(req: { code: string; hostname: string; name?: string; context?: string }) {
+	pairMachine(req: { code: string; hostname: string; name?: string; context?: string; pubkey?: string }) {
 		const row = this.repos.pairing.consume(hashToken(normalizeCode(req.code)), "machine", Date.now());
 		if (!row) throw new RelayError("unauthorized", "código de emparejamiento inválido, usado o caducado");
 		const meta = (row.meta ? JSON.parse(row.meta) : {}) as { name?: string; context?: string };
@@ -59,6 +60,7 @@ export class PairingService {
 			hostname: req.hostname,
 			tokenHash: hashToken(machineToken),
 			context: req.context ?? meta.context ?? "personal",
+			pubkey: req.pubkey ?? null,
 			now: Date.now(),
 		});
 		return { machineId, machineToken, relayId: this.repos.meta.relayId() };

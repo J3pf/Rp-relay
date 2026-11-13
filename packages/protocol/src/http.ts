@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { PubKey } from "./e2e.js";
 import { Answer, Id, NotifyCategoryMap, Nullable, UserMessageBody } from "./common.js";
 import { CommView } from "./mesh.js";
 
@@ -6,6 +7,8 @@ export const PairDeviceReq = Type.Object({
 	code: Type.String({ minLength: 4, maxLength: 32 }),
 	name: Type.String({ minLength: 1, maxLength: 80 }),
 	fcmToken: Type.Optional(Nullable(Type.String())),
+	/** Clave pública P-256 del dispositivo (PROTOCOLO-V2 §7). Opcional: sin ella sigue en claro. */
+	pubkey: Type.Optional(PubKey),
 });
 export const PairDeviceRes = Type.Object({
 	deviceId: Id,
@@ -19,6 +22,8 @@ export const PairMachineReq = Type.Object({
 	hostname: Type.String({ minLength: 1, maxLength: 200 }),
 	name: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
 	context: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
+	/** Clave pública P-256 de la máquina (PROTOCOLO-V2 §7). */
+	pubkey: Type.Optional(PubKey),
 });
 export const PairMachineRes = Type.Object({
 	machineId: Id,

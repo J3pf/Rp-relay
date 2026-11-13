@@ -81,6 +81,13 @@ export const AgentWelcome = Type.Object({
 	pendingAnswers: Type.Array(AnswerBody),
 	relayId: Type.Optional(Type.String()),
 	caps: Type.Optional(Caps),
+	/** Directorio inverso (PROTOCOLO-V2 §7): claves públicas de los dispositivos, para sellar el push. */
+	devices: Type.Optional(
+		Type.Array(
+			Type.Object({ deviceId: Id, pubkey: Type.String(), caps: Type.Optional(Caps) }),
+			{ maxItems: 64 },
+		),
+	),
 });
 export type AgentWelcome = Static<typeof AgentWelcome>;
 

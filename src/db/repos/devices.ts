@@ -10,6 +10,7 @@ export interface DeviceRow {
 	apns_env: "sandbox" | "production" | null;
 	direct_enabled: number;
 	notify_prefs: string;
+	pubkey: string | null;
 	created_at: number;
 	last_seen_at: number | null;
 	revoked_at: number | null;
@@ -24,11 +25,12 @@ export class DevicesRepo {
 		pushKey: Buffer;
 		fcmToken?: string | null;
 		now: number;
+		pubkey?: string | null;
 	}): void {
 		stmt(
 			this.db,
-			"INSERT INTO devices(id,name,token_hash,push_key,fcm_token,created_at,last_seen_at) VALUES (?,?,?,?,?,?,?)",
-		).run(d.id, d.name, d.tokenHash, d.pushKey, d.fcmToken ?? null, d.now, d.now);
+			"INSERT INTO devices(id,name,token_hash,push_key,fcm_token,created_at,last_seen_at,pubkey) VALUES (?,?,?,?,?,?,?,?)",
+		).run(d.id, d.name, d.tokenHash, d.pushKey, d.fcmToken ?? null, d.now, d.now, d.pubkey ?? null);
 	}
 	byTokenHash(hash: Buffer): DeviceRow | undefined {
 		return stmt(this.db, "SELECT * FROM devices WHERE token_hash=?").get(hash) as DeviceRow | undefined;
