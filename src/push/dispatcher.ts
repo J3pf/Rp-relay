@@ -444,7 +444,10 @@ export class PushDispatcher {
 	): Promise<PushResult> {
 		const { repos, hub } = this.c();
 		const pushId = ulid();
-		const full = { ...preFitted, pushId };
+		// PROTOCOLO-V2 §10: la máquina puede sellar el cuerpo para un dispositivo concreto; si no lo hizo,
+		// el sobre v1 ajustado por motivos de tamaño (`preFitted`) sigue siendo el camino.
+		const sealed = kind === "prompt" ? this.sealedPromptBody(ref, d.id) : null;
+		const full: Record<string, unknown> = sealed ? { pushId, enc: sealed } : { ...preFitted, pushId };
 		const res: PushResult = { deviceId: d.id, direct: "off", fcm: "off", apns: "off" };
 		const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;
 
@@ -502,7 +505,7 @@ export class PushDispatcher {
 			try {
 				const apnsConfig = this.c().config.apns;
 				const environment = d.apns_env ?? apnsConfig?.env ?? "production";
-				const apnsBody = preFittedApns ? { ...preFittedApns, pushId } : full;
+				const apnsBody = sealed || !preFittedApns ? full : { ...preFittedApns, pushId };
 				const apnsMsg = {
 					host: (environment === "sandbox" ? "api.development.push.apple.com" : "api.push.apple.com") as
 						| "api.push.apple.com"
@@ -534,6 +537,21 @@ export class PushDispatcher {
 			}
 		}
 		return res;
+	}
+
+	/**
+	 * Cuerpo de push que la máquina ya selló para este dispositivo (PROTOCOLO-V2 §10).
+	 * Si no hay uno, el llamante construye el cuerpo v1 en claro.
+	 */
+	private sealedPromptBody(promptId: string, deviceId: string): unknown | null {
+		const row = this.c().repos.prompts.get(promptId);
+		if (!row) return null;
+		try {
+			const payload = JSON.parse(row.payload) as { push?: Array<{ deviceId: string; body: unknown }> };
+			return payload.push?.find((e) => e.deviceId === deviceId)?.body ?? null;
+		} catch {
+			return null;
+		}
 	}
 
 	/** Al conectarse un canal directo: reenvía lo pendiente (los prompts ya resueltos y los agentes archivados se descartan). */

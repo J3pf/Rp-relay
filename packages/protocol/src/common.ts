@@ -1,5 +1,5 @@
 import { type Static, type TSchema, Type } from "@sinclair/typebox";
-import { SealedText } from "./e2e.js";
+import { Sealed, SealedText } from "./e2e.js";
 
 export const Nullable = <T extends TSchema>(t: T) => Type.Union([t, Type.Null()]);
 export const OptNullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
@@ -110,6 +110,11 @@ export const PromptOpen = Type.Object({
 	tool: Type.Optional(Type.Object({ name: Type.String(), args: Type.Optional(Type.Unknown()) })),
 	danger: Type.Optional(Danger),
 	expiresAt: OptNullable(Type.Number()),
+	/**
+	 * Cuerpos de push ya sellados por la máquina, uno por dispositivo (PROTOCOLO-V2 §10).
+	 * El relay los reenvía sin interpretarlos; si falta el de un dispositivo, ese recibe el cuerpo v1.
+	 */
+	push: Type.Optional(Type.Array(Type.Object({ deviceId: Id, body: Sealed }), { maxItems: 64 })),
 });
 export type PromptOpen = Static<typeof PromptOpen>;
 

@@ -1,6 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { Danger, Id, Option, OptNullable, PromptCategory, PromptKind } from "./common.js";
-import { SealedText } from "./e2e.js";
+import { Sealed, SealedText } from "./e2e.js";
 
 export const PushKind = Type.Union([
 	Type.Literal("prompt"),
@@ -87,3 +87,10 @@ export const FcmData = Type.Object({
 	c: Type.String(),
 });
 export type FcmData = Static<typeof FcmData>;
+
+/**
+ * Cuerpo de push opaco (PROTOCOLO-V2 §10): la máquina sella el `PushPromptBody` completo con la clave
+ * del par (dispositivo, máquina). El relay no puede leer nada de aquí; el móvil descifra al despertar.
+ */
+export const PushSealed = Type.Object({ pushId: Id, enc: Sealed });
+export type PushSealed = Static<typeof PushSealed>;
