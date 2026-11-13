@@ -90,6 +90,8 @@ AAD_chunk         = keyIdEmisor || 0x00 || "blob" || 0x00 || nonceBase || índic
 ## 7. Directorio de claves y pinning
 
 - `GET /v1/machines` y los elementos de `machines.update` ganan `pubkey` (público, sin autenticidad implícita).
+- `agent.welcome` gana `devices: [{ deviceId, pubkey, caps }]`: el directorio inverso, para que la máquina
+  pueda sellar el push y los previews de cada dispositivo. Sólo claves públicas, sin nombres ni tokens.
 - `POST /v1/pair/device` acepta `pubkey` opcional; `POST /v1/pair/machine` también. Sin `pubkey`, la máquina
   o el dispositivo siguen funcionando en claro (S1: nada se rompe).
 - **Modo relay**: el dispositivo fija la primera clave que ve para esa máquina (TOFU) y **avisa** cuando cambia,
@@ -101,7 +103,7 @@ AAD_chunk         = keyIdEmisor || 0x00 || "blob" || 0x00 || nonceBase || índic
 
 | Amenaza | Resultado |
 |---|---|
-| Relay o túnel comprometido / curioso | **No** lee contenido. Sí ve metadatos: quién habla con quién, tipos, horas, tamaños y número de adjuntos |
+| Relay o túnel comprometido / curioso | **No** lee contenido, tampoco el de las notificaciones. Sí ve metadatos: quién habla con quién, tipos, horas, tamaños, número de adjuntos y a cuántos dispositivos se notificó |
 | Relay malicioso que sustituye claves | Detectado en modo directo (huella en el QR) y en modo relay (cambio de huella ⇒ bloqueo + confirmación humana). Sin pinning **no** hay defensa: por eso el modo directo exige `f` |
 | Reutilización o reflejo de ciphertext | Bloqueado por el AAD (§3) |
 | Replay de un mensaje completo | Mitigado por `id` en el AAD y por la ventana de deduplicación existente del relay (`clientMsgId`) |
@@ -122,17 +124,38 @@ rp://pair?u=<https-url>&c=<código>&k=<relay|direct>&f=<keyId de la máquina>&n=
 - Un QR v1 contra un endpoint directo se acepta en claro (retrocompatible) pero la UI lo marca explícitamente.
 - `n` sólo es una etiqueta de presentación; nunca autoriza nada.
 
-## 10. Push sin contenido
+## 10. Push con contenido, sellado por dispositivo
 
-El relay construye hoy el cuerpo del push a partir del prompt almacenado. Con `enc1` no puede, y no debe.
-Regla v2:
+Regla: **la notificación no pierde nada**. Lo único que se pierde es la capacidad del relay de leerla.
 
-- El push se reduce a **metadatos sin contenido**: `kind`, `refId`, `machineName`, `agentLabel` **no** incluido,
-  y un contador (`pending`).
-- Al despertar, la app pide el prompt por HTTP/WS y lo descifra.
-- `pushKey` y `EncryptedPush` se mantienen para compatibilidad v1 (dispositivos sin `enc1`), pero dejan de usarse
-  cuando el dispositivo anuncia `enc1`.
-- Coste asumido: la notificación muestra "Nueva pregunta de <máquina>" en lugar del título del prompt.
+El relay construye hoy el cuerpo del push a partir del prompt almacenado. Con `enc1` no puede, así que el
+cuerpo lo prepara **la máquina**, que sí tiene el texto, sellándolo con la clave que comparte con cada
+dispositivo:
+
+```
+prompt.open  ──┬─►  push[deviceA] = seal(K(machine,deviceA), PushPromptBody)
+               ├─►  push[deviceB] = seal(K(machine,deviceB), PushPromptBody)
+               └─►  push[deviceN] = …
+```
+
+- La máquina obtiene las claves públicas de los dispositivos en `agent.welcome.devices` (§7). Sólo públicas.
+- El relay almacena y reenvía esos cuerpos **como cadenas opacas**. Su tabla `push_outbox` ya es por
+  dispositivo (`push_id, device_id, body`), así que el reparto existe desde v1: sólo cambia que `body`
+  deja de ser texto que el relay entiende.
+- El dispositivo descifra en su propio servicio de notificaciones (Android `DirectPushService` /
+  `FirebaseMessagingService`; iOS `NotificationService`) y pinta el título, el agente, la máquina y las
+  opciones exactamente como hoy. Esas dos superficies ya descifran el push actual, así que no es una
+  capacidad nueva: cambia la clave, no el mecanismo.
+- Fan-out por dispositivo: N copias del mismo cuerpo (N = dispositivos emparejados, típicamente ≤ 6).
+  El coste es despreciable y evita depender de una clave compartida por todos.
+- Si la máquina no conoce la clave de un dispositivo (v1, sin `enc1`), cae al push en claro de siempre con
+  `pushKey`. La degradación es por dispositivo, nunca global.
+
+### Previews y resúmenes
+
+Igual que el push: `lastMessagePreview`, `prompt.settled.preview` y los textos del mesh pasan a `SealedText`
+y los sella quien tiene el texto (la máquina o el agente). El relay deja de calcular previews; la lista de
+agentes sigue mostrándolas porque la app las abre. Sin pérdida visible.
 
 ## 11. Compatibilidad
 
@@ -147,4 +170,26 @@ Regla v2:
 ## 12. Pendiente de decidir en implementación (no bloquea el contrato)
 
 - Si el histórico guardado en claro antes de `enc1` se migra a sellado o se deja como legado marcado.
+- Histórico para un dispositivo recién emparejado: sólo puede leer lo que la máquina le vuelva a sellar.
+  Con la PC apagada, ese dispositivo no verá el histórico antiguo que el relay todavía guarda (§13).
 - Si `machine.key` se guarda en Keystore/DPAPI por plataforma o siempre en fichero `600`.
+
+## 13. Funcionalidad: qué se conserva y qué se pierde
+
+Compromiso explícito de esta enmienda: **no se recorta producto**. Se mueve el cálculo de sitio.
+
+| Función | Estado con `enc1` | Quién la ejecuta |
+|---|---|---|
+| Notificación con título, agente y opciones | Se conserva | La máquina sella; el servicio de notificaciones del móvil descifra |
+| Preview en la lista de agentes | Se conserva | La máquina sella; la app abre |
+| Historial de conversación | Se conserva | La máquina guarda y sella |
+| Mensajes del mesh y conversaciones | Se conserva | Se sellan como cualquier contenido |
+| Adjuntos con nombre, tipo y vista previa | Se conserva | Cifrado por bloques con `file_key` sellada |
+| Búsqueda local en la app | Se conserva | La app busca sobre lo que descifra |
+| Historial en un dispositivo **nuevo** con la PC **apagada** | **Se pierde** | Sólo lo puede re-sellar la PC |
+| Deduplicación de adjuntos por hash de contenido | **Se pierde** | El relay sólo ve hashes de ciphertext |
+| Búsqueda o análisis del lado del relay | **Se pierde** | Ya no existe hoy, salvo los previews (§10) |
+
+Las tres pérdidas son consecuencias directas de que el relay deje de leer, y ninguna recorta la app: la
+primera se resuelve emparejando el dispositivo nuevo con la PC encendida, y las otras dos no tienen hoy
+consumidor en el producto.
