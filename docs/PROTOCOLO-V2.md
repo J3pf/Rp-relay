@@ -52,10 +52,16 @@ el descifrado falle, así que se fijan aquí):
 | `prompt.settled.preview` | `prompt.settled` | `promptId` |
 | `agent.event.text` / `preview` / `detail` | `agent.event` | — (cadena vacía) |
 | `agent.snapshot[].lastPreview` | `agent.snapshot` | `seq` del mensaje |
-| cuerpo de push (objeto `PushPromptBody`) | `push` | `promptId` |
+| cuerpo de push (objeto `PushPromptBody`) | `push` | — (cadena vacía) |
 | `user.message.text` | `user.message` | `clientMsgId` |
 
 `keyIdEmisor` es siempre el `k` que viaja dentro del propio objeto sellado.
+
+El cuerpo de push no lleva `id` en el AAD a propósito: el emisor lo sella antes de que exista el `pushId`
+que asigna el relay, y el dispositivo no conoce el `promptId` hasta descifrar. El `promptId` va **dentro**
+del ciphertext, así que su autenticidad sigue garantizada; lo único que se pierde es atar el AAD a un
+prompt concreto, y la deduplicación por `promptId` (§10) ya evita repetir una notificación ya vista o
+respondida.
 
 ## 4. Campos que pasan a `string | sealed`
 
