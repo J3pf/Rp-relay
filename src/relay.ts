@@ -101,7 +101,7 @@ export class Relay {
 		const repos = new Repos(db);
 		repos.meta.relayId();
 		chmodDbFiles(dbFile);
-		ensureAdminToken(config);
+		if (config.profile !== "single-host") ensureAdminToken(config);
 
 		const ctx = {} as Ctx;
 		const get = () => ctx;
@@ -262,6 +262,7 @@ export class Relay {
 		);
 		first.unref();
 		this.timers.push(first);
+		if (config.profile !== "single-host") {
 		if (config.backup.enabled) {
 			this.every(config.backup.intervalMinutes * MINUTE, async () => {
 				await this.backupAsync();
@@ -288,6 +289,7 @@ export class Relay {
 				const m = loadFileTls(t);
 				this.setSecureContext({ key: m.key, cert: m.cert });
 			});
+			}
 		}
 	}
 

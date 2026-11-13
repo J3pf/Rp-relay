@@ -116,6 +116,6 @@ export async function buildHttp(o: BuildHttpOptions): Promise<TypeBoxFastifyInst
 	registerAgentTransport(app, c, auth, o.longPoll);
 	registerBlobRoutes(app, c, auth);
 	registerMesh(app, c, auth);
-	registerAdmin(app, c);
+	if (config.profile !== "single-host") registerAdmin(app, c);
 	return app;
 }

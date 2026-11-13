@@ -38,3 +38,4 @@ export async function serve(): Promise<Relay> {
 }
 
 export { Relay };
+export { startEmbedded, type EmbeddedHandle, type EmbeddedOptions } from "./embedded.js";

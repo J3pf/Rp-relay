@@ -36,6 +36,7 @@ export const ConfigSchema = Type.Object({
 	dataDir: Type.String({ default: "/var/lib/rp-relay" }),
 	relayName: Type.String({ default: "rp-relay" }),
 	logLevel: Type.String({ default: "info" }),
+	profile: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("single-host")])),
 	trustProxy: Type.Optional(TrustProxySchema),
 	fcm: Type.Optional(Type.Object({ serviceAccountFile: Type.String() })),
 	apns: Type.Optional(
