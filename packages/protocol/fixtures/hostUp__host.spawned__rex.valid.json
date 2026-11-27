@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "t": "host.spawned",
+  "ts": 1760342400000,
+  "re": "01JA0000000000000000000M13",
+  "d": {
+    "spawnId": "01JA0000000000000000000S03",
+    "backend": "rex",
+    "herdr": null,
+    "tmuxSession": null,
+    "rex": {
+      "sessionId": "session:01a21d57-93f1-7ae7-89a5-a9a54a224205",
+      "windowId": "window:01a21d57-9400-78f3-b4d8-4fe14a5773d7",
+      "blockId": "block:01a21d57-93f1-7c4e-9473-ce6f8c11641d"
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "t": "host.hello",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "hostname": "devbox",
+    "roots": [
+      "/home/u/proyectos"
+    ],
+    "backends": {
+      "herdr": null,
+      "rex": "0.1.0-preview.25",
+      "tmux": "3.4",
+      "wt": false,
+      "console": false
+    },
+    "defaultBackend": "rex",
+    "launchers": [
+      "pi"
+    ],
+    "defaultLauncher": "pi"
+  }
+}

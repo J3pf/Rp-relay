@@ -3,6 +3,7 @@ import { Id, MachineQuota, OptNullable } from "./common.js";
 
 export const HostBackends = Type.Object({
 	herdr: OptNullable(Type.String()),
+	rex: OptNullable(Type.String()),
 	tmux: OptNullable(Type.String()),
 	wt: Type.Optional(Type.Boolean()),
 	console: Type.Optional(Type.Boolean()),
@@ -57,7 +58,13 @@ export const HostSpawn = Type.Object({
 	name: Type.Optional(Type.String()),
 	launcher: Type.Optional(Type.String()),
 	backend: Type.Optional(
-		Type.Union([Type.Literal("herdr"), Type.Literal("tmux"), Type.Literal("wt"), Type.Literal("console")]),
+		Type.Union([
+			Type.Literal("herdr"),
+			Type.Literal("rex"),
+			Type.Literal("tmux"),
+			Type.Literal("wt"),
+			Type.Literal("console"),
+		]),
 	),
 	herdrTarget: Type.Optional(HerdrTarget),
 	initialPrompt: Type.Optional(Type.String()),
@@ -69,6 +76,13 @@ export const HostSpawned = Type.Object({
 	backend: Type.String(),
 	herdr: OptNullable(Type.Object({ workspaceId: Type.String(), paneId: Type.String() })),
 	tmuxSession: OptNullable(Type.String()),
+	rex: OptNullable(
+		Type.Object({
+			sessionId: Type.String(),
+			windowId: OptNullable(Type.String()),
+			blockId: Type.String(),
+		}),
+	),
 });
 export const HostKill = Type.Object({ machineId: Id, spawnId: Id });
 export const HostGitDiff = Type.Object({
