@@ -157,4 +157,90 @@ describe("host.file_export and blob_device_grants security", () => {
 		hostA.close();
 		appAttacker.close();
 	});
+
+	it("rejects spoofed size or sha256 metadata and pins canonical blob mime on host.file_export.result", async () => {
+		const device = await pairDevice(t);
+		const machine = await pairMachine(t, "box-integrity");
+		const host = await connectHost(t, machine);
+		const { client: app } = await connectApp(t, device);
+
+		const up = await uploadBlob(t.http, machine.machineToken, "report.txt", "canonical payload", "text/plain");
+		expect(up.status).toBe(201);
+		const blobId = up.json.blobId as string;
+
+		// 1. Spoofed size must be rejected and must NOT grant download access
+		const badSizeReq = app.send("host.file_export", {
+			machineId: machine.machineId,
+			cwd: "/home/u/projects/demo",
+			path: "report.txt",
+		});
+		const hostBadSizeReq = await host.next("host.file_export");
+		host.send(
+			"host.file_export.result",
+			{
+				blobId,
+				name: "report.txt",
+				mime: "text/plain",
+				size: (up.json.size as number) + 1,
+				sha256: up.json.sha256,
+			},
+			{ re: hostBadSizeReq.id },
+		);
+		const sizeErr = await app.next((e) => e.t === "error" && e.re === badSizeReq);
+		expect((sizeErr.d as { code: string }).code).toBe("not_found");
+		expect((await downloadBlob(t.http, device.deviceToken, blobId)).status).toBe(404);
+
+		// 2. Spoofed sha256 must be rejected and must NOT grant download access
+		const badShaReq = app.send("host.file_export", {
+			machineId: machine.machineId,
+			cwd: "/home/u/projects/demo",
+			path: "report.txt",
+		});
+		const hostBadShaReq = await host.next("host.file_export");
+		host.send(
+			"host.file_export.result",
+			{
+				blobId,
+				name: "report.txt",
+				mime: "text/plain",
+				size: up.json.size,
+				sha256: "0".repeat(64),
+			},
+			{ re: hostBadShaReq.id },
+		);
+		const shaErr = await app.next((e) => e.t === "error" && e.re === badShaReq);
+		expect((shaErr.d as { code: string }).code).toBe("not_found");
+		expect((await downloadBlob(t.http, device.deviceToken, blobId)).status).toBe(404);
+
+		// 3. Matching size & sha256 succeeds and pins canonical mime/size/sha256 from blob row
+		const spoofMimeReq = app.send("host.file_export", {
+			machineId: machine.machineId,
+			cwd: "/home/u/projects/demo",
+			path: "report.txt",
+		});
+		const hostSpoofMimeReq = await host.next("host.file_export");
+		host.send(
+			"host.file_export.result",
+			{
+				blobId,
+				name: "report.txt",
+				mime: "application/vnd.android.package-archive",
+				size: up.json.size,
+				sha256: up.json.sha256,
+			},
+			{ re: hostSpoofMimeReq.id },
+		);
+		const okReply = await app.next((e) => e.t === "host.file_export.result" && e.re === spoofMimeReq);
+		expect(okReply.d).toMatchObject({
+			blobId,
+			name: "report.txt",
+			mime: "text/plain",
+			size: up.json.size,
+			sha256: up.json.sha256,
+		});
+		expect((await downloadBlob(t.http, device.deviceToken, blobId)).status).toBe(200);
+
+		host.close();
+		app.close();
+	});
 });

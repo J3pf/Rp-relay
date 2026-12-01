@@ -217,15 +217,24 @@ export class HostService {
 			if (spawnId) this.holdInitialPrompt(conn.machineId, spawnId, p.initialPrompt);
 		}
 		if (env.t === "host.file_export.result") {
-			const blobId = (env.d as { blobId?: unknown }).blobId;
-			const row = typeof blobId === "string" ? this.c().repos.blobs.get(blobId) : undefined;
+			const payload = (env.d ?? {}) as {
+				blobId?: unknown;
+				name?: unknown;
+				mime?: unknown;
+				size?: unknown;
+				sha256?: unknown;
+			};
+			const row = typeof payload.blobId === "string" ? this.c().repos.blobs.get(payload.blobId) : undefined;
 			const expectedUploader = `machine:${conn.machineId}`;
+			const normalizedSha = typeof payload.sha256 === "string" ? payload.sha256.toLowerCase() : null;
 			if (
 				p.requestType !== "host.file_export" ||
 				!p.conn?.deviceId ||
 				!row ||
 				row.expires_at <= Date.now() ||
-				row.uploaded_by !== expectedUploader
+				row.uploaded_by !== expectedUploader ||
+				payload.size !== row.size ||
+				normalizedSha !== row.sha256.toLowerCase()
 			) {
 				p.conn?.send(
 					errorEnvelope(ErrorCode.NotFound, "archivo exportado inválido o no autorizado", p.reqEnvId ?? env.re),
@@ -233,6 +242,18 @@ export class HostService {
 				return;
 			}
 			this.c().repos.blobs.grantDevice(row.id, p.conn.deviceId);
+			p.conn.send({
+				...env,
+				re: p.reqEnvId ?? env.re,
+				d: {
+					...payload,
+					blobId: row.id,
+					mime: row.mime ?? "application/octet-stream",
+					size: row.size,
+					sha256: row.sha256,
+				},
+			});
+			return;
 		}
 		p.conn?.send({ ...env, re: p.reqEnvId ?? env.re });
 	}
