@@ -28,6 +28,12 @@ export const MachineSummary = Type.Object({
 });
 export type MachineSummary = Static<typeof MachineSummary>;
 
+export const DevPort = Type.Object({
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+	label: OptNullable(Type.String({ maxLength: 40 })),
+});
+export type DevPort = Static<typeof DevPort>;
+
 export const AgentSummary = Type.Object({
 	agentId: Id,
 	machineId: Id,
@@ -53,6 +59,7 @@ export const AgentSummary = Type.Object({
 	contextTokens: OptNullable(Type.Integer({ minimum: 0 })),
 	contextWindow: OptNullable(Type.Integer({ minimum: 0 })),
 	contextPercent: OptNullable(Type.Integer({ minimum: 0, maximum: 100 })),
+	devPorts: Type.Optional(Type.Array(DevPort, { maxItems: 16 })),
 });
 export type AgentSummary = Static<typeof AgentSummary>;
 

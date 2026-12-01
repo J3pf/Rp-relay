@@ -196,7 +196,7 @@ App → Relay:
 Relay → App: `machines.update { upsert:[MachineSummary], remove:[machineId] }`, `agents.update { upsert:[AgentSummary], remove:[agentId] }`, `agent.event { agentId, epoch, seq, e }`,
 `prompt.opened { Prompt }`, `prompt.resolved { promptId, by, answer, byDeviceId? }`, `terminal_wait {agentId,…}`, `mesh.snapshot { machineId, generatedAt, groups, nodes, edges }`, `mesh.update` (actualización del snapshot), `mesh.comm { comm }` (comunicación normalizada en vivo).
 
-`AgentSummary` = `{ agentId, machineId, machineName, machineContext, machineColor, sessionName, cwd, gitBranch, model, status, online, lastSeenAt, openPromptCount, lastMessagePreview (≤140 chars), launcher, herdr, gentleMode, redacted, spawnedByHost, kind? }`.
+`AgentSummary` = `{ agentId, machineId, machineName, machineContext, machineColor, sessionName, cwd, gitBranch, model, status, online, lastSeenAt, openPromptCount, lastMessagePreview (≤140 chars), launcher, herdr, gentleMode, redacted, spawnedByHost, kind?, activeTask?, contextTokens?, contextWindow?, contextPercent?, devPorts?: [{ port, label? }] }`. Cuando el agente publica `rp:ports` en `agent.statuses` (formato `"5173:vite,3000:node"`) y no está redactado ni offline, el relay expone `devPorts` (máx. 16 puertos TCP `1–65535`).
 
 `ArchivedAgentSummary` = `{ agentId, machineId, machineName, sessionName, cwd, archivedAt, lastSeenAt, lastMessagePreview (≤140 chars), messageCount }`. Se ordena por `archivedAt` descendente; el filtro `machineId` se aplica en la consulta SQL. `nextBefore` es el `archivedAt` de la última fila devuelta **cuando la página viene llena** (cursor exclusivo para la petición siguiente) y `null` cuando la página no se llenó.
 

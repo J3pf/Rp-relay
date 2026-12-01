@@ -1,6 +1,7 @@
 import type {
 	AgentSummary,
 	ArchivedAgentSummary,
+	DevPort,
 	HostSummary,
 	MachineQuota,
 	MachineSummary,
@@ -35,11 +36,31 @@ function parseContextSpec(spec: string | null | undefined): {
 	return { contextTokens: tokens, contextWindow: window, contextPercent: percent };
 }
 
+export function parseDevPortsSpec(spec: string | null | undefined): DevPort[] {
+	if (!spec || typeof spec !== "string") return [];
+	const seen = new Set<number>();
+	const out: DevPort[] = [];
+	for (const rawEntry of spec.split(",")) {
+		const trimmed = rawEntry.trim();
+		if (!trimmed) continue;
+		const colonIdx = trimmed.indexOf(":");
+		const portStr = colonIdx >= 0 ? trimmed.slice(0, colonIdx).trim() : trimmed;
+		const rawLabel = colonIdx >= 0 ? trimmed.slice(colonIdx + 1).trim() : "";
+		if (!/^\d{1,5}$/.test(portStr)) continue;
+		const port = Number.parseInt(portStr, 10);
+		if (!Number.isInteger(port) || port < 1 || port > 65535 || seen.has(port)) continue;
+		seen.add(port);
+		const label = rawLabel ? rawLabel.slice(0, 40) : null;
+		out.push({ port, label });
+		if (out.length >= 16) break;
+	}
+	return out;
+}
+
 function extractContextFromRow(
-	a: AgentRow,
+	statuses: Record<string, string> | null,
 	herdr: Record<string, unknown> | null,
 ): { contextTokens: number; contextWindow: number; contextPercent: number } | null {
-	const statuses = parse<Record<string, string>>(a.statuses);
 	const fromStatus = parseContextSpec(statuses?.["rp:context"]);
 	if (fromStatus) return fromStatus;
 	const tabId = typeof herdr?.tabId === "string" ? herdr.tabId : null;
@@ -101,7 +122,10 @@ export class Summaries {
 		const gitBranch =
 			a.git_branch && a.git_dirty === 1 && !a.git_branch.endsWith(" *") ? `${a.git_branch} *` : a.git_branch;
 		const herdr = parse<Record<string, unknown>>(a.herdr);
-		const ctxUsage = extractContextFromRow(a, herdr);
+		const statuses = parse<Record<string, string>>(a.statuses);
+		const online = hub.agents.has(a.id);
+		const ctxUsage = extractContextFromRow(statuses, herdr);
+		const devPorts = online && a.redacted !== 1 ? parseDevPortsSpec(statuses?.["rp:ports"]) : [];
 		return {
 			agentId: a.id,
 			machineId: a.machine_id,
@@ -113,7 +137,7 @@ export class Summaries {
 			gitBranch,
 			model: a.model,
 			status: a.status as AgentSummary["status"],
-			online: hub.agents.has(a.id),
+			online,
 			lastSeenAt: a.last_seen_at,
 			openPromptCount: open,
 			lastMessagePreview: a.redacted === 1 ? null : a.last_preview,
@@ -125,6 +149,7 @@ export class Summaries {
 			kind: a.kind,
 			...(a.status === "working" && a.status_detail && a.redacted !== 1 ? { activeTask: a.status_detail } : {}),
 			...(ctxUsage ?? {}),
+			...(devPorts.length > 0 ? { devPorts } : {}),
 		};
 	}
 
