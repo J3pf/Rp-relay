@@ -37,6 +37,8 @@ import type { Envelope } from "./envelope.js";
 import { ErrorBody } from "./envelope.js";
 import {
 	HostDirs,
+	HostFileExport,
+	HostFileExportResult,
 	HostGitDiff,
 	HostGitDiffResult,
 	HostGitDiscard,
@@ -111,6 +113,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.kill": HostKill,
 		"host.git_diff": HostGitDiff,
 		"host.git_discard": HostGitDiscard,
+		"host.file_export": HostFileExport,
 		"mesh.subscribe": MeshSubscribe,
 		"mesh.unsubscribe": MeshUnsubscribe,
 	},
@@ -135,6 +138,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.spawned": HostSpawned,
 		"host.git_diff.result": HostGitDiffResult,
 		"host.git_discard.result": HostGitDiscardResult,
+		"host.file_export.result": HostFileExportResult,
 		"mesh.snapshot": MeshSnapshot,
 		"mesh.update": MeshUpdate,
 		"mesh.comm": MeshComm,
@@ -147,6 +151,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.herdr_closed": HostHerdrClosed,
 		"host.git_diff.result": HostGitDiffResult,
 		"host.git_discard.result": HostGitDiscardResult,
+		"host.file_export.result": HostFileExportResult,
 		"host.quotas": HostQuotas,
 		ack: Ack,
 		error: ErrorBody,
@@ -159,6 +164,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.kill": HostKill,
 		"host.git_diff": HostGitDiff,
 		"host.git_discard": HostGitDiscard,
+		"host.file_export": HostFileExport,
 		error: ErrorBody,
 	},
 };

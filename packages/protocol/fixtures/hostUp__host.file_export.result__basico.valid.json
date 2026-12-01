@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "t": "host.file_export.result",
+  "re": "01JA00000000000000000000F1",
+  "ts": 1760342400000,
+  "d": {
+    "blobId": "01JA00000000000000000000B1",
+    "name": "report.pdf",
+    "mime": "application/pdf",
+    "size": 4096,
+    "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  }
+}

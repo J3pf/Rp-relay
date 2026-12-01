@@ -265,6 +265,7 @@ export class AppSession {
 			case "host.kill":
 			case "host.git_diff":
 			case "host.git_discard":
+			case "host.file_export":
 				hosts.forward(this.conn, env);
 				return;
 		}

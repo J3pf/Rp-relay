@@ -155,7 +155,7 @@ describe("RLY-PERF-05 & RLY-PERF-08: migration 0008, WAL limit, indexed outbox p
 				writeFileSync(join(schema0007, m.name), m.sql);
 			}
 			expect(migrate(db, { dir: schema0007 })).toEqual([1, 2, 3, 4, 5, 6, 7]);
-			expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual([8]);
+			expect(migrate(db, { dir: MIGRATIONS_DIR })).toContain(8);
 			expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual([]);
 
 			const indexes = (

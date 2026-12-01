@@ -9,16 +9,17 @@ export function registerBlobRoutes(app: TypeBoxFastifyInstance, c: () => Ctx, au
 	app.post(
 		"/v1/blobs",
 		{
-			preHandler: auth.device,
+			preHandler: auth.deviceOrMachine,
 			config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
 		},
 		async (req, reply) => {
 			const part = await req.file();
 			if (!part) throw new RelayError("bad_request", "falta el campo multipart 'file'");
+			const uploadedBy = req.device ? req.device.id : `machine:${req.machine!.id}`;
 			const row = await c().blobs.save(part.file, {
 				name: part.filename,
 				mime: part.mimetype,
-				uploadedBy: req.device!.id,
+				uploadedBy,
 			});
 			return reply.code(201).send({ blobId: row.id, sha256: row.sha256, size: row.size, mime: row.mime });
 		},
@@ -32,7 +33,8 @@ export function registerBlobRoutes(app: TypeBoxFastifyInstance, c: () => Ctx, au
 			const { repos, blobs } = c();
 			const row = repos.blobs.get(req.params.id);
 			if (!row || row.expires_at <= Date.now()) throw new RelayError("not_found", "adjunto no encontrado o caducado");
-			if (req.device && row.uploaded_by !== req.device.id) throw new RelayError("not_found", "adjunto no encontrado");
+			if (req.device && row.uploaded_by !== req.device.id && !repos.blobs.grantedToDevice(row.id, req.device.id))
+				throw new RelayError("not_found", "adjunto no encontrado");
 			if (req.machine && !repos.blobs.granted(row.id, req.machine.id))
 				throw new RelayError("not_found", "adjunto no encontrado");
 			const f = blobs.open(row.id);

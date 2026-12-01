@@ -19,6 +19,7 @@ interface PendingReq {
 	conn?: AppConn;
 	hostConn?: HostConn;
 	machineId: string;
+	requestType: string;
 	reqEnvId: string | undefined;
 	timer: NodeJS.Timeout;
 	resolve?: (result: HostRequestResult) => void;
@@ -39,6 +40,7 @@ const HOST_FORWARD: Record<string, number> = {
 	"host.kill": 1,
 	"host.git_diff": 1,
 	"host.git_discard": 1,
+	"host.file_export": 2,
 };
 
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */
@@ -132,6 +134,7 @@ export class HostService {
 			const req: PendingReq = {
 				hostConn: host,
 				machineId: opts.machineId,
+				requestType: opts.t,
 				reqEnvId: opts.reqEnvId,
 				timer,
 				...(opts.conn ? { conn: opts.conn } : {}),
@@ -212,6 +215,24 @@ export class HostService {
 		if (env.t === "host.spawned" && p.initialPrompt) {
 			const spawnId = (env.d as { spawnId?: string }).spawnId;
 			if (spawnId) this.holdInitialPrompt(conn.machineId, spawnId, p.initialPrompt);
+		}
+		if (env.t === "host.file_export.result") {
+			const blobId = (env.d as { blobId?: unknown }).blobId;
+			const row = typeof blobId === "string" ? this.c().repos.blobs.get(blobId) : undefined;
+			const expectedUploader = `machine:${conn.machineId}`;
+			if (
+				p.requestType !== "host.file_export" ||
+				!p.conn?.deviceId ||
+				!row ||
+				row.expires_at <= Date.now() ||
+				row.uploaded_by !== expectedUploader
+			) {
+				p.conn?.send(
+					errorEnvelope(ErrorCode.NotFound, "archivo exportado inválido o no autorizado", p.reqEnvId ?? env.re),
+				);
+				return;
+			}
+			this.c().repos.blobs.grantDevice(row.id, p.conn.deviceId);
 		}
 		p.conn?.send({ ...env, re: p.reqEnvId ?? env.re });
 	}

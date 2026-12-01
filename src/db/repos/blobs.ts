@@ -31,12 +31,22 @@ export class BlobsRepo {
 			stmt(this.db, "SELECT 1 FROM blob_grants WHERE blob_id=? AND machine_id=?").get(blobId, machineId) !== undefined
 		);
 	}
+	grantDevice(blobId: string, deviceId: string): void {
+		stmt(this.db, "INSERT OR IGNORE INTO blob_device_grants(blob_id,device_id) VALUES (?,?)").run(blobId, deviceId);
+	}
+	grantedToDevice(blobId: string, deviceId: string): boolean {
+		return (
+			stmt(this.db, "SELECT 1 FROM blob_device_grants WHERE blob_id=? AND device_id=?").get(blobId, deviceId) !==
+			undefined
+		);
+	}
 	expired(now: number): BlobRow[] {
 		return stmt(this.db, "SELECT * FROM blobs WHERE expires_at<=?").all(now) as BlobRow[];
 	}
 	delete(id: string): void {
 		this.deleteTx ??= this.db.transaction((blobId: string) => {
 			stmt(this.db, "DELETE FROM blob_grants WHERE blob_id=?").run(blobId);
+			stmt(this.db, "DELETE FROM blob_device_grants WHERE blob_id=?").run(blobId);
 			stmt(this.db, "DELETE FROM blobs WHERE id=?").run(blobId);
 		});
 		this.deleteTx(id);

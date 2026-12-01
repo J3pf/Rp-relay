@@ -360,8 +360,8 @@ Semántica de topología, persistencia y conversación:
 | `GET` | `/v1/prompts?state=open` | device | preguntas abiertas |
 | `POST` | `/v1/prompts/{id}/answer` | device | `{ answer }` → `200 {ok:true}` / `409 already_resolved` — **usado por los botones de la notificación** |
 | `POST` | `/v1/agents/{id}/messages` | device | igual que `user.message` (para RemoteInput "responder" en notificación de agente terminado) |
-| `POST` | `/v1/blobs` | device | multipart `file` (≤25 MiB) → `{ blobId, sha256, size, mime }` |
-| `GET` | `/v1/blobs/{id}` | machine/device | descarga (TTL 7 días) |
+| `POST` | `/v1/blobs` | device/machine | multipart `file` (≤25 MiB) → `{ blobId, sha256, size, mime }` |
+| `GET` | `/v1/blobs/{id}` | machine/device | descarga (TTL 7 días; un device accede a blobs propios o concedidos vía `blob_device_grants` tras `host.file_export`) |
 | `GET` | `/healthz` | — | `{ ok, version, uptime }` |
 
 ### 7.1 Transporte long-poll (detalle de v1)
@@ -533,6 +533,7 @@ por defecto). La clave `.p8` no se distribuye con el relay.
 | relay → host | `host.herdr_close` | `{ machineId, paneId }` — lo origina `agent.close` de la app cuando el agente tiene `herdr.paneId` → `host.herdr_closed { paneId, ok, error?:string\|null }`. El relay archiva cuando `ok:true` y también cuando `ok:false` con `error:"pane_not_found"`, porque un panel que ya no existe deja el cierre en el estado deseado; con cualquier otro `error` del host, con el host desconectado o sin respuesta en `hostRequestTimeoutMs`, la app recibe el error tipado (`conflict` con `reason:"herdr_close_failed"`, `host_offline` o `timeout`) y **no** se archiva nada |
 | app → relay → host | `host.git_diff` | `{ machineId, cwd, path? }` → `host.git_diff.result { branch, files:[{path,status,additions,deletions,patch}], totalAdditions, totalDeletions }` |
 | app → relay → host | `host.git_discard` | `{ machineId, cwd, path }` → `host.git_discard.result { ok, path }` |
+| app → relay → host | `host.file_export` | `{ machineId, cwd, path }` → `host.file_export.result { blobId, name, mime, size, sha256 }` (el host valida `roots` y denylist de secretos, sube a `POST /v1/blobs` con token de máquina, y el relay concede `blob_device_grants` sólo al dispositivo solicitante tras verificar `uploaded_by === "machine:" + machineId`) |
 | relay → app | `hosts.update` | `{ upsert:[{machineId, hostname, roots, backends?, defaultBackend?, launchers?, defaultLauncher?, online}], remove:[machineId] }` |
 
 `sessionId` (opcional): si se especifica, rp-host reanuda una sesión existente de Pi (`pi --session <sessionId>`) en lugar de iniciar una nueva.

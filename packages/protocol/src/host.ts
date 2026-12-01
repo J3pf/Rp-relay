@@ -127,6 +127,22 @@ export const HostGitDiscardResult = Type.Object({
 });
 export type HostGitDiscardResult = Static<typeof HostGitDiscardResult>;
 
+export const HostFileExport = Type.Object({
+	machineId: Id,
+	cwd: Type.String({ minLength: 1 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+});
+export type HostFileExport = Static<typeof HostFileExport>;
+
+export const HostFileExportResult = Type.Object({
+	blobId: Id,
+	name: Type.String({ minLength: 1, maxLength: 200 }),
+	mime: Type.String({ minLength: 1, maxLength: 128 }),
+	size: Type.Integer({ minimum: 0 }),
+	sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+});
+export type HostFileExportResult = Static<typeof HostFileExportResult>;
+
 export const HostSummary = Type.Object({
 	machineId: Id,
 	hostname: Type.String(),
