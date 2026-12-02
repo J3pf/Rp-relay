@@ -7,6 +7,13 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-02
+
+### Añadido
+- **Backend `rex` en `@j3pf/rp-protocol`**: Añade `"rex"` al conjunto de backends soportados en esquemas de host (`host.spawn`, `host.kill`, `host.hello`) y actualiza los fixtures de contrato.
+- **Puertos de servidores de desarrollo (`devPorts`) en `AgentSummary`**: Expone el campo opcional `devPorts` parseado desde el estado `rp:ports` emitido por los puentes de agentes.
+- **Exportación de archivos PC → móvil (`host.file_export`)**: Añade los comandos/resultados de contrato `host.file_export` / `host.file_export.result`, subida de blobs autenticada para máquinas (`POST /v1/hosts/blobs`), tabla `blob_device_grants` para autorizar la descarga únicamente al dispositivo solicitante y validación/fijación de metadatos canónicos del blob (`sha256`, `size`, `mime`, `filename`).
+
 ## [0.8.5] - 2026-11-26
 
 ### Corregido
