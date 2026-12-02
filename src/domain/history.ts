@@ -104,8 +104,13 @@ export class HistoryService {
 		let eventBytes = 0;
 		let overflowed = false;
 		let rowsBudgetExceeded = false;
+		let singleOversizeKept = false;
 		let seenRows = 0;
 		for (const row of repos.events.iterateLatest(agentId, cur, from, limit + 1)) {
+			if (singleOversizeKept) {
+				rowsBudgetExceeded = true;
+				break;
+			}
 			seenRows++;
 			if (seenRows > limit) {
 				overflowed = true;
@@ -116,7 +121,7 @@ export class HistoryService {
 				if (keptDesc.length === 0 && 24 + rowSize <= FRAME_BUDGET) {
 					keptDesc.push(row);
 					eventBytes += rowSize;
-					rowsBudgetExceeded = true;
+					singleOversizeKept = true;
 					continue;
 				}
 				rowsBudgetExceeded = true;
@@ -131,7 +136,7 @@ export class HistoryService {
 		let truncated =
 			Boolean(snapMeta && !canResume && (snapMeta.truncated || snapPruned)) || overflowed || rowsBudgetExceeded;
 		let hasMoreOlder = overflowed || rowsBudgetExceeded;
-		const oldestSeq: number | null = keptDesc.length > 0 ? keptDesc[0]!.seq : null;
+		let oldestSeq: number | null = keptDesc.length > 0 ? keptDesc[0]!.seq : null;
 		let oldestEntryIndex: number | null = null;
 
 		if (!canResume && snapMeta !== null && !overflowed && !rowsBudgetExceeded) {
@@ -152,11 +157,13 @@ export class HistoryService {
 					hasMoreOlder = true;
 					if (!paginated) truncated = true;
 				}
+				// All post-snapshot events were exhausted in this branch; pagination continues in snapshot entries.
+				oldestSeq = null;
 				if (picked.length > 0) {
 					oldestEntryIndex = entryStart;
 				} else if (rawEntries.length > 0) {
 					hasMoreOlder = true;
-					oldestEntryIndex = keptDesc.length === 0 ? rawEntries.length : null;
+					oldestEntryIndex = rawEntries.length;
 				} else {
 					oldestEntryIndex = 0;
 				}
@@ -205,8 +212,13 @@ export class HistoryService {
 			let eventBytes = 0;
 			let overflowed = false;
 			let rowsBudgetExceeded = false;
+			let singleOversizeKept = false;
 			let seenRows = 0;
 			for (const row of repos.events.iterateBefore(agentId, cur, snapSeq, opts.beforeSeq, limit + 1)) {
+				if (singleOversizeKept) {
+					rowsBudgetExceeded = true;
+					break;
+				}
 				seenRows++;
 				if (seenRows > limit) {
 					overflowed = true;
@@ -217,7 +229,7 @@ export class HistoryService {
 					if (keptDesc.length === 0 && 24 + rowSize <= FRAME_BUDGET) {
 						keptDesc.push(row);
 						eventBytes += rowSize;
-						rowsBudgetExceeded = true;
+						singleOversizeKept = true;
 						continue;
 					}
 					rowsBudgetExceeded = true;
@@ -229,13 +241,14 @@ export class HistoryService {
 			keptDesc.reverse();
 
 			if (overflowed || rowsBudgetExceeded) {
+				const nextOldestSeq = keptDesc.length > 0 ? keptDesc[0]!.seq : null;
 				return {
 					agentId,
 					epoch: cur,
 					entries: [],
 					events: keptDesc.map((r) => ({ seq: r.seq, ts: r.ts, e: JSON.parse(r.payload) as unknown })),
-					hasMoreOlder: true,
-					oldestSeq: keptDesc.length > 0 ? keptDesc[0]!.seq : null,
+					hasMoreOlder: nextOldestSeq !== null,
+					oldestSeq: nextOldestSeq,
 					oldestEntryIndex: null,
 				};
 			}
@@ -294,7 +307,7 @@ export class HistoryService {
 				epoch: cur,
 				entries,
 				events: [],
-				hasMoreOlder: entryStart > 0,
+				hasMoreOlder: entries.length > 0 && entryStart > 0,
 				oldestSeq: null,
 				oldestEntryIndex: entryStart,
 			};

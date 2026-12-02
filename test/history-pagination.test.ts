@@ -163,6 +163,59 @@ describe("tail-first history pagination (S1 & S2)", () => {
 		ag.client.close();
 	});
 
+	it("clears oldestSeq when initial subscribe exhausts events and spills into partial snapshot entries (Blocker 1 regression)", async () => {
+		const m = await pairMachine(t);
+		const dev = await pairDevice(t);
+		const ag = await connectAgent(t, m, "spillover-initial");
+
+		const entries = Array.from({ length: 20 }, (_, i) => makeEntry(i));
+		ag.client.send("agent.snapshot", { epoch: ag.hello.epoch, seq: 0, entries, truncated: false });
+		for (let s = 1; s <= 3; s++) {
+			ag.event(makeMessageEvent(s));
+		}
+		await sleep(80);
+
+		const { client: app } = await connectApp(t, dev);
+
+		// limit=10 takes all 3 events + last 7 snapshot entries (13..19); oldestSeq MUST be null so next page uses beforeEntryIndex=13
+		app.send("agent.subscribe", { agentId: ag.agentId, sinceSeq: null, epoch: null, limit: 10 });
+		const tail = await app.next("agent.history");
+		const d = tail.d as any;
+		expect(d.events.map((e: any) => e.seq)).toEqual([1, 2, 3]);
+		expect(d.entries.map((e: any) => e.eid)).toEqual(["e-13", "e-14", "e-15", "e-16", "e-17", "e-18", "e-19"]);
+		expect(d.hasMoreOlder).toBe(true);
+		expect(d.oldestSeq ?? null).toBeNull();
+		expect(d.oldestEntryIndex).toBe(13);
+
+		// Next older page fetches e-3..e-12 with zero duplicates
+		app.send("agent.history.older", {
+			agentId: ag.agentId,
+			epoch: ag.hello.epoch,
+			beforeEntryIndex: d.oldestEntryIndex,
+			limit: 10,
+		});
+		const page = await app.next("agent.history.page");
+		const p = page.d as any;
+		expect(p.events).toHaveLength(0);
+		expect(p.entries.map((e: any) => e.eid)).toEqual([
+			"e-3",
+			"e-4",
+			"e-5",
+			"e-6",
+			"e-7",
+			"e-8",
+			"e-9",
+			"e-10",
+			"e-11",
+			"e-12",
+		]);
+		expect(p.hasMoreOlder).toBe(true);
+		expect(p.oldestEntryIndex).toBe(3);
+
+		app.close();
+		ag.client.close();
+	});
+
 	it("handles incremental resume overflow, epoch mismatch, unknown agent, and direct mode rejection", async () => {
 		const m = await pairMachine(t);
 		const dev = await pairDevice(t);

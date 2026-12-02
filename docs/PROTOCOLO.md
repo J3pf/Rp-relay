@@ -181,7 +181,8 @@ App → Relay:
 |---|---|---|
 | `app.hello` | `{ "deviceId", "app":{"version"}, "subscriptions":"all" }` | `app.welcome { machines:[MachineSummary], agents:[AgentSummary], openPrompts:[Prompt] }` |
 | `app.state` | `{ "screenOn": true \| false }` (opcional, compatible hacia atrás; por defecto `true`. En `mode=direct`, con `screenOn: false` se suprimen actualizaciones cosméticas de progreso (`activeTask`/`lastMessagePreview`) manteniendo las transiciones críticas inmediatas; al pasar de `false` a `true` el relay envía de inmediato un `agents.update` fresco de los agentes activos) | — |
-| `agent.subscribe` | `{ "agentId", "sinceSeq": 120 | null, "epoch": "…" | null }` | `agent.history { agentId, epoch, entries:[…], events:[…], liveFromSeq }` y luego eventos en vivo |
+| `agent.subscribe` | `{ "agentId", "sinceSeq": 120 \| null, "epoch": "…" \| null, "limit"?: 1..5000 }` | `agent.history { agentId, epoch, entries:[…], events:[…], liveFromSeq, hasMoreOlder?, oldestSeq?, oldestEntryIndex? }` y luego eventos en vivo |
+| `agent.history.older` | `{ "agentId", "epoch"?: "…" \| null, "beforeSeq"?: 1..N \| null, "beforeEntryIndex"?: 0..N \| null, "limit"?: 1..200 }` | `agent.history.page { agentId, epoch, entries:[…], events:[…], hasMoreOlder, oldestSeq?, oldestEntryIndex? }` |
 | `agent.unsubscribe` | `{ "agentId" }` | `ack` (si incluye `id`) |
 | `user.message` | igual que §5 + `agentId` | `user.message.ack` (reenviado del plugin) o `error agent_offline` |
 | `agent.abort` | `{ "agentId" }` | `ack` |
