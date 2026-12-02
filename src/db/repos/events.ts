@@ -50,6 +50,18 @@ export class EventsRepo {
 			"SELECT * FROM events WHERE agent_id=? AND epoch=? AND seq>? ORDER BY seq DESC LIMIT ?",
 		).iterate(agentId, epoch, afterSeq, limit) as IterableIterator<EventRow>;
 	}
+	iterateBefore(
+		agentId: string,
+		epoch: string,
+		afterSeq: number,
+		beforeSeq: number,
+		limit = 200,
+	): IterableIterator<EventRow> {
+		return stmt(
+			this.db,
+			"SELECT * FROM events WHERE agent_id=? AND epoch=? AND seq>? AND seq<? ORDER BY seq DESC LIMIT ?",
+		).iterate(agentId, epoch, afterSeq, beforeSeq, limit) as IterableIterator<EventRow>;
+	}
 	latestByType(agentId: string, epoch: string, type: string): EventRow | undefined {
 		return stmt(this.db, "SELECT * FROM events WHERE agent_id=? AND epoch=? AND type=? ORDER BY seq DESC LIMIT 1").get(
 			agentId,

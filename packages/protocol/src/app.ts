@@ -89,7 +89,16 @@ export const AgentSubscribe = Type.Object({
 	agentId: Id,
 	sinceSeq: OptNullable(Type.Integer({ minimum: 0 })),
 	epoch: OptNullable(Type.String()),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 5000 })),
 });
+export const AgentHistoryOlder = Type.Object({
+	agentId: Id,
+	epoch: OptNullable(Type.String()),
+	beforeSeq: OptNullable(Type.Integer({ minimum: 1 })),
+	beforeEntryIndex: OptNullable(Type.Integer({ minimum: 0 })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type AgentHistoryOlder = Static<typeof AgentHistoryOlder>;
 export const AgentRef = Type.Object({ agentId: Id });
 export const AgentClose = Type.Object({ agentId: Id });
 export const AgentArchived = Type.Object({
@@ -123,7 +132,20 @@ export const AgentHistory = Type.Object({
 	events: Type.Array(Type.Object({ seq: Type.Integer(), ts: Type.Number(), e: PiEvent })),
 	liveFromSeq: Type.Integer({ minimum: 0 }),
 	truncated: Type.Optional(Type.Boolean()),
+	hasMoreOlder: Type.Optional(Type.Boolean()),
+	oldestSeq: OptNullable(Type.Integer({ minimum: 1 })),
+	oldestEntryIndex: OptNullable(Type.Integer({ minimum: 0 })),
 });
+export const AgentHistoryPage = Type.Object({
+	agentId: Id,
+	epoch: OptNullable(Type.String()),
+	entries: Type.Array(Entry),
+	events: Type.Array(Type.Object({ seq: Type.Integer(), ts: Type.Number(), e: PiEvent })),
+	hasMoreOlder: Type.Boolean(),
+	oldestSeq: OptNullable(Type.Integer({ minimum: 1 })),
+	oldestEntryIndex: OptNullable(Type.Integer({ minimum: 0 })),
+});
+export type AgentHistoryPage = Static<typeof AgentHistoryPage>;
 export const MachinesUpdate = Type.Object({
 	upsert: Type.Array(MachineSummary),
 	remove: Type.Array(Id),

@@ -1,6 +1,7 @@
 import {
 	type AgentArchived,
 	type AgentClose,
+	type AgentHistoryOlder,
 	type AgentPurge,
 	type AgentRef,
 	type AgentSubscribe,
@@ -176,10 +177,26 @@ export class AppSession {
 				const m = a ? repos.machines.get(a.machine_id) : undefined;
 				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
 				hub.subscribe(this.conn, d.agentId);
-				const h = history.build(d.agentId, d.sinceSeq ?? null, d.epoch ?? null);
+				const h = history.build(d.agentId, d.sinceSeq ?? null, d.epoch ?? null, d.limit ?? null);
 				const { needsResync, ...body } = h;
 				this.reply(env, "agent.history", body);
 				if (needsResync) hub.agents.get(d.agentId)?.send(envelope("agent.resync", {}));
+				return;
+			}
+			case "agent.history.older": {
+				const d = env.d as Static<typeof AgentHistoryOlder>;
+				if (this.conn.mode === "direct")
+					throw new RelayError("bad_request", "el canal directo no admite historial paginado");
+				const a = repos.agents.get(d.agentId);
+				const m = a ? repos.machines.get(a.machine_id) : undefined;
+				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
+				const page = history.buildOlder(d.agentId, {
+					epoch: d.epoch ?? null,
+					beforeSeq: d.beforeSeq ?? null,
+					beforeEntryIndex: d.beforeEntryIndex ?? null,
+					limit: d.limit ?? null,
+				});
+				this.reply(env, "agent.history.page", page);
 				return;
 			}
 			case "agent.unsubscribe": {
