@@ -7,6 +7,13 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-02
+
+### Añadido
+- **Paginación *tail-first* del historial (`agent.subscribe.limit` + `agent.history.older`)**:
+  - `agent.subscribe` acepta ahora `limit` opcional (`1..5000`); cuando el cliente lo envía, `HistoryService.build` devuelve únicamente la ventana reciente acotada por `limit` y un presupuesto móvil de ~180 KB (en lugar de 900 KB) junto con los cursores `hasMoreOlder`, `oldestSeq` y `oldestEntryIndex`. Clientes antiguos sin `limit` conservan exactamente el comportamiento previo.
+  - Nuevo RPC `agent.history.older` → `agent.history.page` respaldado por la consulta indexada `EventsRepo.iterateBefore`, que pagina hacia atrás a través de eventos SQLite y continúa sin duplicados hacia las entradas del snapshot, con protección contra desajuste de `epoch`, máquinas revocadas y modo directo.
+
 ## [0.9.0] - 2026-12-02
 
 ### Añadido
