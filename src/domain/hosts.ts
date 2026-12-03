@@ -41,6 +41,11 @@ const HOST_FORWARD: Record<string, number> = {
 	"host.git_diff": 1,
 	"host.git_discard": 1,
 	"host.file_export": 2,
+	"host.files.list": 1,
+	"host.file.read": 1,
+	"host.term.snapshot": 1,
+	"host.term.input": 1,
+	"host.tunnel.http.req": 2,
 };
 
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */

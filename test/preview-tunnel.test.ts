@@ -1,0 +1,235 @@
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+	Client,
+	cleanup,
+	connectAgent,
+	connectApp,
+	pairDevice,
+	pairMachine,
+	startRelay,
+	type TestRelay,
+} from "./helpers.js";
+
+let t: TestRelay;
+beforeEach(async () => {
+	t = await startRelay();
+});
+afterEach(async () => {
+	await t.stop();
+	cleanup(t);
+});
+
+async function connectHost(m: { machineId: string; machineToken: string }) {
+	const host = await Client.connect(`${t.ws}/ws/host`, m.machineToken);
+	host.send("host.hello", {
+		machineId: m.machineId,
+		hostname: "devbox",
+		roots: ["/home/u/proj"],
+		backends: { herdr: "0.9.3", tmux: "3.4", wt: false, console: false },
+		defaultBackend: "herdr",
+		launchers: ["gentle-shell", "pi"],
+		defaultLauncher: "gentle-shell",
+	});
+	return host;
+}
+
+describe("remote localhost dev-server preview tunnel", () => {
+	it("opens preview only for active agent devPorts, proxies HTTP over host WS, and enforces live security checks", async () => {
+		const dev = await pairDevice(t);
+		const m = await pairMachine(t);
+		const { client: app } = await connectApp(t, dev);
+		const host = await connectHost(m);
+		await app.next("hosts.update");
+		const { client: agent, agentId } = await connectAgent(t, m, "preview-s1");
+
+		// Publish devPort 5173 via rp:ports
+		agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+		await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+
+		// Arbitrary non-devPort must be rejected (anti-SSRF)
+		const badPortReqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 22 });
+		const badPortRes = await app.next((e) => e.re === badPortReqId);
+		expect(badPortRes.t).toBe("error");
+		expect((badPortRes.d as any).code).toBe("bad_request");
+
+		// Allowed devPort 5173 succeeds and returns ephemeral preview path
+		const okReqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+		const okRes = await app.next((e) => e.re === okReqId);
+		expect(okRes.t).toBe("host.preview.opened");
+		const opened = okRes.d as { url: string; path: string; port: number; expiresAt: number };
+		expect(opened.port).toBe(5173);
+		expect(opened.path).toMatch(/^\/preview\/[0-9a-f]{64}\/$/);
+		// Default test relay uses loopback publicUrl (http://127.0.0.1), so url must be emitted relative.
+		expect(opened.url).toBe(opened.path);
+		const token = opened.path.split("/")[2]!;
+
+		// Issue HTTP request through /preview/:token/api/echo?x=1 and answer from mock host
+		const fetchPromise = fetch(`${t.http}/preview/${token}/api/echo?x=1`, {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer should-be-stripped",
+				cookie: "session=should-be-stripped",
+			},
+			body: JSON.stringify({ hello: "world" }),
+			redirect: "manual",
+		});
+
+		const hostTunnelReq = await host.next("host.tunnel.http.req");
+		const reqBody = hostTunnelReq.d as {
+			port: number;
+			method: string;
+			path: string;
+			headers: Record<string, string>;
+			bodyBase64?: string;
+		};
+		expect(reqBody.port).toBe(5173);
+		expect(reqBody.method).toBe("POST");
+		expect(reqBody.path).toBe("/api/echo?x=1");
+		expect(reqBody.headers.authorization).toBeUndefined();
+		expect(reqBody.headers.cookie).toBeUndefined();
+		expect(Buffer.from(reqBody.bodyBase64!, "base64").toString("utf8")).toBe('{"hello":"world"}');
+
+		host.send(
+			"host.tunnel.http.res",
+			{
+				status: 302,
+				headers: {
+					"content-type": "text/plain",
+					location: "/dashboard",
+					"cache-control": "public, max-age=3600",
+					"referrer-policy": "unsafe-url",
+					"x-robots-tag": "index, follow",
+					"set-cookie": "evil=1; Path=/",
+				},
+				bodyBase64: Buffer.from("redirecting").toString("base64"),
+			},
+			{ re: hostTunnelReq.id },
+		);
+
+		const httpRes = await fetchPromise;
+		expect(httpRes.status).toBe(302);
+		expect(httpRes.headers.get("location")).toBe(`/preview/${token}/dashboard`);
+		expect(httpRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
+		expect(httpRes.headers.get("cache-control")).toBe("no-store");
+		expect(httpRes.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(httpRes.headers.get("set-cookie")).toBeNull();
+		expect(await httpRes.text()).toBe("redirecting");
+
+		// Closing port dynamically invalidates tunnel access
+		agent.send("agent.statuses", { items: { "rp:ports": "" } });
+		await app.next((e) => e.t === "agents.update" && !(e.d as any).upsert?.[0]?.devPorts?.length);
+		const closedPortRes = await fetch(`${t.http}/preview/${token}/`);
+		expect(closedPortRes.status).toBe(404);
+
+		// Re-open port, then test expiry returns 404
+		agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+		await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+		t.relay.ctx.preview.expireForTest(token);
+		const expiredRes = await fetch(`${t.http}/preview/${token}/`);
+		expect(expiredRes.status).toBe(404);
+
+		// Revoked device is dynamically blocked even on a fresh token
+		const req2 = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+		const res2 = await app.next((e) => e.re === req2);
+		const token2 = (res2.d as { path: string }).path.split("/")[2]!;
+		t.relay.ctx.repos.devices.revoke(dev.deviceId, Date.now());
+		const revokedRes = await fetch(`${t.http}/preview/${token2}/`);
+		expect(revokedRes.status).toBe(404);
+
+		host.close();
+		agent.close();
+		app.close();
+	});
+
+	it("rejects preview open on redacted agents", async () => {
+		const dev = await pairDevice(t);
+		const m = await pairMachine(t);
+		const { client: app } = await connectApp(t, dev);
+		const host = await connectHost(m);
+		await app.next("hosts.update");
+		const { client: agent, agentId } = await connectAgent(t, m, "redacted-s1", { redacted: true });
+
+		agent.send("agent.statuses", { items: { "rp:ports": "3000:next" } });
+		const reqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 3000 });
+		const res = await app.next((e) => e.re === reqId);
+		expect(res.t).toBe("error");
+		expect((res.d as any).code).toBe("bad_request");
+
+		host.close();
+		agent.close();
+		app.close();
+	});
+
+	it("emits relative url for loopback publicUrl and absolute url for public relay hosts", async () => {
+		for (const pubUrl of ["http://localhost:8787", "http://[::1]:8787/"]) {
+			const localRelay = await startRelay({ publicUrl: pubUrl });
+			try {
+				const dev = await pairDevice(localRelay);
+				const m = await pairMachine(localRelay);
+				const { client: app } = await connectApp(localRelay, dev);
+				const host = await Client.connect(`${localRelay.ws}/ws/host`, m.machineToken);
+				host.send("host.hello", {
+					machineId: m.machineId,
+					hostname: "devbox",
+					roots: ["/home/u/proj"],
+					backends: { herdr: "0.9.3", tmux: "3.4", wt: false, console: false },
+					defaultBackend: "herdr",
+					launchers: ["gentle-shell", "pi"],
+					defaultLauncher: "gentle-shell",
+				});
+				await app.next("hosts.update");
+				const { client: agent, agentId } = await connectAgent(localRelay, m, "loopback-s1");
+				agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+				await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+
+				const reqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+				const res = await app.next((e) => e.re === reqId);
+				expect(res.t).toBe("host.preview.opened");
+				const opened = res.d as { url: string; path: string };
+				expect(opened.url).toBe(opened.path);
+
+				host.close();
+				agent.close();
+				app.close();
+			} finally {
+				await localRelay.stop();
+				cleanup(localRelay);
+			}
+		}
+
+		const publicRelay = await startRelay({ publicUrl: "https://relay.example.com/" });
+		try {
+			const dev = await pairDevice(publicRelay);
+			const m = await pairMachine(publicRelay);
+			const { client: app } = await connectApp(publicRelay, dev);
+			const host = await Client.connect(`${publicRelay.ws}/ws/host`, m.machineToken);
+			host.send("host.hello", {
+				machineId: m.machineId,
+				hostname: "devbox",
+				roots: ["/home/u/proj"],
+				backends: { herdr: "0.9.3", tmux: "3.4", wt: false, console: false },
+				defaultBackend: "herdr",
+				launchers: ["gentle-shell", "pi"],
+				defaultLauncher: "gentle-shell",
+			});
+			await app.next("hosts.update");
+			const { client: agent, agentId } = await connectAgent(publicRelay, m, "public-s1");
+			agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+			await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+
+			const reqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+			const res = await app.next((e) => e.re === reqId);
+			expect(res.t).toBe("host.preview.opened");
+			const opened = res.d as { url: string; path: string };
+			expect(opened.url).toBe(`https://relay.example.com${opened.path}`);
+
+			host.close();
+			agent.close();
+			app.close();
+		} finally {
+			await publicRelay.stop();
+			cleanup(publicRelay);
+		}
+	});
+});

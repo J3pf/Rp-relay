@@ -10,6 +10,7 @@ import type { HistoryService } from "./domain/history.js";
 import type { HostService } from "./domain/hosts.js";
 import type { MeshService } from "./domain/mesh/service.js";
 import type { MessageService } from "./domain/messages.js";
+import type { PreviewService } from "./domain/preview.js";
 import type { PromptService } from "./domain/prompts.js";
 import type { Publisher } from "./domain/publisher.js";
 import type { Summaries } from "./domain/summaries.js";
@@ -32,6 +33,7 @@ export interface Ctx {
 	mesh: MeshService;
 	history: HistoryService;
 	hosts: HostService;
+	preview: PreviewService;
 	entities: EntityService;
 	dispatcher: PushDispatcher;
 	blobs: BlobStore;

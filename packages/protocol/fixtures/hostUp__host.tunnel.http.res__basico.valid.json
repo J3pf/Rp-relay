@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "t": "host.tunnel.http.res",
+  "id": "01JA0000000000000000000120",
+  "re": "01JA0000000000000000000119",
+  "ts": 1760342400000,
+  "d": {
+    "status": 200,
+    "headers": {
+      "content-type": "text/html"
+    },
+    "bodyBase64": "PGgxPk9LPC9oMT4="
+  }
+}

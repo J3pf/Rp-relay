@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "t": "host.file.read.result",
+  "id": "01JA0000000000000000000107",
+  "re": "01JA0000000000000000000105",
+  "ts": 1760342400000,
+  "d": {
+    "path": "src/index.ts",
+    "content": "console.log(1);\n",
+    "size": 16,
+    "truncated": false,
+    "binary": false
+  }
+}

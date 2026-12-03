@@ -52,6 +52,12 @@ export const HerdrTarget = Type.Union([
 		direction: Type.Union([Type.Literal("right"), Type.Literal("down")]),
 	}),
 ]);
+export const HostWorktreeSpec = Type.Object({
+	branch: Type.String({ minLength: 1, maxLength: 120 }),
+	baseRef: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+});
+export type HostWorktreeSpec = Static<typeof HostWorktreeSpec>;
+
 export const HostSpawn = Type.Object({
 	machineId: Id,
 	cwd: Type.String(),
@@ -69,6 +75,7 @@ export const HostSpawn = Type.Object({
 	herdrTarget: Type.Optional(HerdrTarget),
 	initialPrompt: Type.Optional(Type.String()),
 	sessionId: Type.Optional(Type.String()),
+	worktree: Type.Optional(HostWorktreeSpec),
 });
 export type HostSpawn = Static<typeof HostSpawn>;
 export const HostSpawned = Type.Object({
@@ -83,6 +90,8 @@ export const HostSpawned = Type.Object({
 			blockId: Type.String(),
 		}),
 	),
+	worktreePath: OptNullable(Type.String()),
+	worktreeBranch: OptNullable(Type.String()),
 });
 export const HostKill = Type.Object({ machineId: Id, spawnId: Id });
 export const HostGitDiff = Type.Object({
@@ -142,6 +151,110 @@ export const HostFileExportResult = Type.Object({
 	sha256: Type.String({ pattern: "^[0-9a-f]{64}$" }),
 });
 export type HostFileExportResult = Static<typeof HostFileExportResult>;
+
+export const HostFilesList = Type.Object({
+	machineId: Id,
+	cwd: Type.String({ minLength: 1 }),
+	query: Type.Optional(Type.String({ maxLength: 200 })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type HostFilesList = Static<typeof HostFilesList>;
+
+export const HostFileEntry = Type.Object({
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	size: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+export type HostFileEntry = Static<typeof HostFileEntry>;
+
+export const HostFilesListResult = Type.Object({
+	cwd: Type.String(),
+	files: Type.Array(HostFileEntry),
+	truncated: Type.Boolean(),
+});
+export type HostFilesListResult = Static<typeof HostFilesListResult>;
+
+export const HostFileRead = Type.Object({
+	machineId: Id,
+	cwd: Type.String({ minLength: 1 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	maxBytes: Type.Optional(Type.Integer({ minimum: 1, maximum: 131_072 })),
+});
+export type HostFileRead = Static<typeof HostFileRead>;
+
+export const HostFileReadResult = Type.Object({
+	path: Type.String(),
+	content: Type.String(),
+	size: Type.Integer({ minimum: 0 }),
+	truncated: Type.Boolean(),
+	binary: Type.Optional(Type.Boolean()),
+});
+export type HostFileReadResult = Static<typeof HostFileReadResult>;
+
+const TermBackend = Type.Union([Type.Literal("herdr"), Type.Literal("rex"), Type.Literal("tmux")]);
+
+export const HostTermSnapshot = Type.Object({
+	machineId: Id,
+	paneId: Type.String({ minLength: 1, maxLength: 128 }),
+	backend: Type.Optional(TermBackend),
+	lines: Type.Optional(Type.Integer({ minimum: 10, maximum: 500 })),
+});
+export type HostTermSnapshot = Static<typeof HostTermSnapshot>;
+
+export const HostTermSnapshotResult = Type.Object({
+	paneId: Type.String(),
+	content: Type.String(),
+	ok: Type.Boolean(),
+	truncated: Type.Optional(Type.Boolean()),
+	error: Type.Optional(Type.String()),
+});
+export type HostTermSnapshotResult = Static<typeof HostTermSnapshotResult>;
+
+export const HostTermInput = Type.Object({
+	machineId: Id,
+	paneId: Type.String({ minLength: 1, maxLength: 128 }),
+	backend: Type.Optional(TermBackend),
+	text: Type.Optional(Type.String({ maxLength: 2048 })),
+	keys: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 32 }), { maxItems: 16 })),
+});
+export type HostTermInput = Static<typeof HostTermInput>;
+
+export const HostTermInputResult = Type.Object({
+	ok: Type.Boolean(),
+	error: Type.Optional(Type.String()),
+});
+export type HostTermInputResult = Static<typeof HostTermInputResult>;
+
+export const HostPreviewOpen = Type.Object({
+	machineId: Id,
+	agentId: Id,
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+});
+export type HostPreviewOpen = Static<typeof HostPreviewOpen>;
+
+export const HostPreviewOpened = Type.Object({
+	url: Type.String(),
+	path: Type.String(),
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+	expiresAt: Type.Integer({ minimum: 0 }),
+});
+export type HostPreviewOpened = Static<typeof HostPreviewOpened>;
+
+export const HostTunnelHttpReq = Type.Object({
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+	method: Type.String({ minLength: 1, maxLength: 16 }),
+	path: Type.String({ minLength: 1, maxLength: 4096 }),
+	headers: Type.Record(Type.String(), Type.String()),
+	bodyBase64: Type.Optional(Type.String({ maxLength: 800_000 })),
+});
+export type HostTunnelHttpReq = Static<typeof HostTunnelHttpReq>;
+
+export const HostTunnelHttpRes = Type.Object({
+	status: Type.Integer({ minimum: 100, maximum: 599 }),
+	headers: Type.Record(Type.String(), Type.String()),
+	bodyBase64: Type.Optional(Type.String({ maxLength: 900_000 })),
+	error: Type.Optional(Type.String()),
+});
+export type HostTunnelHttpRes = Static<typeof HostTunnelHttpRes>;
 
 export const HostSummary = Type.Object({
 	machineId: Id,

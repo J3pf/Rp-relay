@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "t": "host.term.snapshot",
+  "id": "01JA0000000000000000000110",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "paneId": "pane-1",
+    "backend": "herdr",
+    "lines": 120
+  }
+}

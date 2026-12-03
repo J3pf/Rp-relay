@@ -15,6 +15,7 @@ import {
 	ErrorCode,
 	envelope,
 	errorEnvelope,
+	type HostPreviewOpen,
 	type MeshSubscribe,
 	type PushAck,
 } from "@j3pf/rp-protocol";
@@ -285,8 +286,18 @@ export class AppSession {
 			case "host.git_diff":
 			case "host.git_discard":
 			case "host.file_export":
+			case "host.files.list":
+			case "host.file.read":
+			case "host.term.snapshot":
+			case "host.term.input":
 				hosts.forward(this.conn, env);
 				return;
+			case "host.preview.open": {
+				const d = env.d as Static<typeof HostPreviewOpen>;
+				const opened = this.c().preview.open(this.device.id, d);
+				this.reply(env, "host.preview.opened", opened);
+				return;
+			}
 		}
 	}
 

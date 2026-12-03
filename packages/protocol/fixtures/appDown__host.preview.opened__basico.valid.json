@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "t": "host.preview.opened",
+  "id": "01JA0000000000000000000118",
+  "re": "01JA0000000000000000000117",
+  "ts": 1760342400000,
+  "d": {
+    "url": "https://relay.example.com/preview/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+    "path": "/preview/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/",
+    "port": 5173,
+    "expiresAt": 1760343300000
+  }
+}

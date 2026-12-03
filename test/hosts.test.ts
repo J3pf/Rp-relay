@@ -130,6 +130,55 @@ describe("rp-host (/ws/host)", () => {
 		expect(spawnedResume.re).toBe(idResume);
 		expect((spawnedResume.d as any).spawnId).toBe("SP-RESUME");
 
+		// host.spawn con worktree pasa intacto al host y devuelve worktreePath/worktreeBranch
+		const idWt = app.send("host.spawn", {
+			machineId: m.machineId,
+			cwd: "/home/u/proj",
+			worktree: { branch: "feat/remote-wt", baseRef: "main" },
+		});
+		const reqWt = await host.next("host.spawn");
+		expect((reqWt.d as any).worktree).toEqual({ branch: "feat/remote-wt", baseRef: "main" });
+		host.send(
+			"host.spawned",
+			{
+				spawnId: "SP-WT",
+				backend: "tmux",
+				herdr: null,
+				tmuxSession: "rp-wt",
+				worktreePath: "/home/u/.rp-worktrees/proj-feat-remote-wt",
+				worktreeBranch: "feat/remote-wt",
+			},
+			{ re: reqWt.id },
+		);
+		const spawnedWt = await app.next("host.spawned");
+		expect(spawnedWt.re).toBe(idWt);
+		expect((spawnedWt.d as any).worktreePath).toBe("/home/u/.rp-worktrees/proj-feat-remote-wt");
+		expect((spawnedWt.d as any).worktreeBranch).toBe("feat/remote-wt");
+
+		// host.files.list y host.file.read se enrutan al host y vuelven a la app
+		const idFl = app.send("host.files.list", { machineId: m.machineId, cwd: "/home/u/proj", query: "app" });
+		const reqFl = await host.next("host.files.list");
+		expect((reqFl.d as any).query).toBe("app");
+		host.send(
+			"host.files.list.result",
+			{ cwd: "/home/u/proj", files: [{ path: "src/App.kt", size: 42 }], truncated: false },
+			{ re: reqFl.id },
+		);
+		const resFl = await app.next("host.files.list.result");
+		expect(resFl.re).toBe(idFl);
+		expect((resFl.d as any).files).toEqual([{ path: "src/App.kt", size: 42 }]);
+
+		const idFr = app.send("host.file.read", { machineId: m.machineId, cwd: "/home/u/proj", path: "src/App.kt" });
+		const reqFr = await host.next("host.file.read");
+		host.send(
+			"host.file.read.result",
+			{ path: "src/App.kt", content: "fun main() {}", size: 13, truncated: false },
+			{ re: reqFr.id },
+		);
+		const resFr = await app.next("host.file.read.result");
+		expect(resFr.re).toBe(idFr);
+		expect((resFr.d as any).content).toBe("fun main() {}");
+
 		// errores del host llegan a la app
 		const id4 = app.send("host.kill", { machineId: m.machineId, spawnId: "NOPE" });
 		const req4 = await host.next("host.kill");
@@ -389,5 +438,57 @@ describe("rp-host (/ws/host)", () => {
 
 		app.close();
 		host.close();
+	});
+
+	it("enruta host.term.snapshot y host.term.input entre app y host", async () => {
+		const dev = await pairDevice(t);
+		const m = await pairMachine(t);
+		const host = await connectHost(m);
+		const { client: app } = await connectApp(t, dev);
+
+		const snapId = app.send("host.term.snapshot", {
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			lines: 80,
+		});
+		const hostSnapReq = await host.next("host.term.snapshot");
+		expect(hostSnapReq.d).toEqual({
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			lines: 80,
+		});
+		host.send(
+			"host.term.snapshot.result",
+			{ paneId: "pane-42", content: "$ npm test\nAll passed", ok: true },
+			{ re: hostSnapReq.id },
+		);
+		const appSnapRes = await app.next((e) => e.re === snapId);
+		expect(appSnapRes.t).toBe("host.term.snapshot.result");
+		expect((appSnapRes.d as any).content).toContain("All passed");
+
+		const inputId = app.send("host.term.input", {
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			text: "ls -la",
+			keys: ["Enter"],
+		});
+		const hostInputReq = await host.next("host.term.input");
+		expect(hostInputReq.d).toEqual({
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			text: "ls -la",
+			keys: ["Enter"],
+		});
+		host.send("host.term.input.result", { ok: true }, { re: hostInputReq.id });
+		const appInputRes = await app.next((e) => e.re === inputId);
+		expect(appInputRes.t).toBe("host.term.input.result");
+		expect((appInputRes.d as any).ok).toBe(true);
+
+		host.close();
+		app.close();
 	});
 });

@@ -1,0 +1,17 @@
+{
+  "v": 1,
+  "t": "host.files.list.result",
+  "id": "01JA0000000000000000000104",
+  "re": "01JA0000000000000000000102",
+  "ts": 1760342400000,
+  "d": {
+    "cwd": "/home/user/projects/webapp",
+    "files": [
+      {
+        "path": "src/index.ts",
+        "size": 512
+      }
+    ],
+    "truncated": false
+  }
+}
