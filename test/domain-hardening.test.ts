@@ -88,6 +88,7 @@ function makeMachineRow(overrides: Partial<MachineRow> = {}): MachineRow {
 		quiet_hours: null,
 		host_info: null,
 		quotas: null,
+		pubkey: null,
 		created_at: now,
 		last_seen_at: now,
 		revoked_at: null,

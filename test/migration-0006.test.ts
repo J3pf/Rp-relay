@@ -98,15 +98,13 @@ describe("migration 0006_apns_push", () => {
 
 		for (const table of PRESERVED_TABLES) {
 			const rowsAfter = db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
-			if (table === "devices") {
-				expect(
-					rowsAfter.map((row) =>
-						Object.fromEntries(Object.entries(row).filter(([key]) => key !== "apns_token" && key !== "apns_env")),
-					),
-				).toEqual(rowsBefore[table]);
-			} else {
-				expect(rowsAfter).toEqual(rowsBefore[table]);
-			}
+			// Columnas nulables añadidas por migraciones posteriores (0006 aquí, 0010 en el camino completo):
+			// se excluyen de la comparación porque su valor es nulo por definición, y se verifican aparte.
+			const added = table === "devices" ? ["apns_token", "apns_env", "pubkey"] : ["pubkey"];
+			for (const row of rowsAfter) for (const column of added) expect(row[column] ?? null).toBeNull();
+			expect(
+				rowsAfter.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !added.includes(key)))),
+			).toEqual(rowsBefore[table]);
 		}
 
 		for (const [index, environment] of (["sandbox", "production"] as const).entries()) {
