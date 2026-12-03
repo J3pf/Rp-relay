@@ -241,4 +241,38 @@ describe("agent_media blob scope", () => {
 		});
 		expect(granted.status).toBe(200);
 	});
+
+	it("aborts large spoofed SVG mid-stream with 400 and blocks revoked devices (401) and foreign machines (404)", async () => {
+		const dev = await pairDevice(t);
+		const m1 = await pairMachine(t);
+		const m2 = await pairMachine(t);
+		const agent = await connectAgent(t, m1, "media-stream-probe");
+
+		const bigSvg = `<svg xmlns='http://www.w3.org/2000/svg'>${"A".repeat(12_000)}</svg>`;
+		const rejected = await uploadBlob(m1.machineToken, bigSvg, {
+			name: "evil.png",
+			mime: "image/png",
+			headers: { "x-rp-blob-scope": "agent_media", "x-rp-agent-id": agent.agentId },
+		});
+		expect(rejected.status).toBe(400);
+		expect(readdirSync(join(t.dir, "blobs"))).toEqual([]);
+
+		const up = await uploadBlob(m1.machineToken, TINY_PNG, {
+			headers: { "x-rp-blob-scope": "agent_media", "x-rp-agent-id": agent.agentId },
+		});
+		expect(up.status).toBe(201);
+
+		const m2Get = await fetch(`${t.http}/v1/blobs/${up.json.blobId}`, {
+			headers: { authorization: `Bearer ${m2.machineToken}` },
+		});
+		expect(m2Get.status).toBe(404);
+
+		t.relay.ctx.repos.devices.revoke(dev.deviceId, Date.now());
+		const revDevGet = await fetch(`${t.http}/v1/blobs/${up.json.blobId}`, {
+			headers: { authorization: `Bearer ${dev.deviceToken}` },
+		});
+		expect(revDevGet.status).toBe(401);
+
+		agent.client.close();
+	});
 });
