@@ -224,6 +224,38 @@ export const HostTermInputResult = Type.Object({
 });
 export type HostTermInputResult = Static<typeof HostTermInputResult>;
 
+export const HostPreviewOpen = Type.Object({
+	machineId: Id,
+	agentId: Id,
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+});
+export type HostPreviewOpen = Static<typeof HostPreviewOpen>;
+
+export const HostPreviewOpened = Type.Object({
+	url: Type.String(),
+	path: Type.String(),
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+	expiresAt: Type.Integer({ minimum: 0 }),
+});
+export type HostPreviewOpened = Static<typeof HostPreviewOpened>;
+
+export const HostTunnelHttpReq = Type.Object({
+	port: Type.Integer({ minimum: 1, maximum: 65535 }),
+	method: Type.String({ minLength: 1, maxLength: 16 }),
+	path: Type.String({ minLength: 1, maxLength: 4096 }),
+	headers: Type.Record(Type.String(), Type.String()),
+	bodyBase64: Type.Optional(Type.String({ maxLength: 800_000 })),
+});
+export type HostTunnelHttpReq = Static<typeof HostTunnelHttpReq>;
+
+export const HostTunnelHttpRes = Type.Object({
+	status: Type.Integer({ minimum: 100, maximum: 599 }),
+	headers: Type.Record(Type.String(), Type.String()),
+	bodyBase64: Type.Optional(Type.String({ maxLength: 900_000 })),
+	error: Type.Optional(Type.String()),
+});
+export type HostTunnelHttpRes = Static<typeof HostTunnelHttpRes>;
+
 export const HostSummary = Type.Object({
 	machineId: Id,
 	hostname: Type.String(),

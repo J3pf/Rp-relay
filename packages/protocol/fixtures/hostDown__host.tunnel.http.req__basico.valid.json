@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "t": "host.tunnel.http.req",
+  "id": "01JA0000000000000000000119",
+  "ts": 1760342400000,
+  "d": {
+    "port": 5173,
+    "method": "GET",
+    "path": "/",
+    "headers": {
+      "accept": "text/html"
+    }
+  }
+}

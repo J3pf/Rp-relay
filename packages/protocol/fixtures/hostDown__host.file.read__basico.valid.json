@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "t": "host.file.read",
+  "id": "01JA0000000000000000000106",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "cwd": "/home/user/projects/webapp",
+    "path": "src/index.ts",
+    "maxBytes": 65536
+  }
+}

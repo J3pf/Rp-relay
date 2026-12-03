@@ -20,6 +20,7 @@ import { HistoryService } from "./domain/history.js";
 import { HostService } from "./domain/hosts.js";
 import { MeshService } from "./domain/mesh/service.js";
 import { MessageService } from "./domain/messages.js";
+import { PreviewService } from "./domain/preview.js";
 import { PromptService } from "./domain/prompts.js";
 import { Publisher } from "./domain/publisher.js";
 import { Summaries } from "./domain/summaries.js";
@@ -142,6 +143,7 @@ export class Relay {
 			mesh: new MeshService(get),
 			history: new HistoryService(get),
 			hosts: new HostService(get),
+			preview: new PreviewService(get),
 			entities: new EntityService(get),
 			dispatcher: new PushDispatcher(get, log, fcm, apns),
 			blobs: new BlobStore(blobsDir(config), repos, config.limits),

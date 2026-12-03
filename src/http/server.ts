@@ -25,6 +25,7 @@ import { registerDevices, registerMachines } from "./routes/devices.js";
 import { registerHealth } from "./routes/health.js";
 import { registerMesh } from "./routes/mesh.js";
 import { registerPair } from "./routes/pair.js";
+import { registerPreview } from "./routes/preview.js";
 
 export interface BuildHttpOptions {
 	config: Config;
@@ -116,6 +117,7 @@ export async function buildHttp(o: BuildHttpOptions): Promise<TypeBoxFastifyInst
 	registerAgentTransport(app, c, auth, o.longPoll);
 	registerBlobRoutes(app, c, auth);
 	registerMesh(app, c, auth);
+	registerPreview(app, c);
 	registerAdmin(app, c);
 	return app;
 }

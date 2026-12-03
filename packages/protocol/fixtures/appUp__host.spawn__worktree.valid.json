@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "t": "host.spawn",
+  "id": "01JA0000000000000000000100",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "cwd": "/home/user/projects/webapp",
+    "worktree": {
+      "branch": "feat/demo",
+      "baseRef": "main"
+    }
+  }
+}
