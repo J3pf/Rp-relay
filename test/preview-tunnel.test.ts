@@ -59,12 +59,18 @@ describe("remote localhost dev-server preview tunnel", () => {
 		const opened = okRes.d as { url: string; path: string; port: number; expiresAt: number };
 		expect(opened.port).toBe(5173);
 		expect(opened.path).toMatch(/^\/preview\/[0-9a-f]{64}\/$/);
+		// Default test relay uses loopback publicUrl (http://127.0.0.1), so url must be emitted relative.
+		expect(opened.url).toBe(opened.path);
 		const token = opened.path.split("/")[2]!;
 
 		// Issue HTTP request through /preview/:token/api/echo?x=1 and answer from mock host
 		const fetchPromise = fetch(`${t.http}/preview/${token}/api/echo?x=1`, {
 			method: "POST",
-			headers: { "content-type": "application/json", authorization: "Bearer should-be-stripped" },
+			headers: {
+				"content-type": "application/json",
+				authorization: "Bearer should-be-stripped",
+				cookie: "session=should-be-stripped",
+			},
 			body: JSON.stringify({ hello: "world" }),
 			redirect: "manual",
 		});
@@ -81,6 +87,7 @@ describe("remote localhost dev-server preview tunnel", () => {
 		expect(reqBody.method).toBe("POST");
 		expect(reqBody.path).toBe("/api/echo?x=1");
 		expect(reqBody.headers.authorization).toBeUndefined();
+		expect(reqBody.headers.cookie).toBeUndefined();
 		expect(Buffer.from(reqBody.bodyBase64!, "base64").toString("utf8")).toBe('{"hello":"world"}');
 
 		host.send(
@@ -93,6 +100,7 @@ describe("remote localhost dev-server preview tunnel", () => {
 					"cache-control": "public, max-age=3600",
 					"referrer-policy": "unsafe-url",
 					"x-robots-tag": "index, follow",
+					"set-cookie": "evil=1; Path=/",
 				},
 				bodyBase64: Buffer.from("redirecting").toString("base64"),
 			},
@@ -105,6 +113,7 @@ describe("remote localhost dev-server preview tunnel", () => {
 		expect(httpRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
 		expect(httpRes.headers.get("cache-control")).toBe("no-store");
 		expect(httpRes.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(httpRes.headers.get("set-cookie")).toBeNull();
 		expect(await httpRes.text()).toBe("redirecting");
 
 		// Closing port dynamically invalidates tunnel access
@@ -150,5 +159,77 @@ describe("remote localhost dev-server preview tunnel", () => {
 		host.close();
 		agent.close();
 		app.close();
+	});
+
+	it("emits relative url for loopback publicUrl and absolute url for public relay hosts", async () => {
+		for (const pubUrl of ["http://localhost:8787", "http://[::1]:8787/"]) {
+			const localRelay = await startRelay({ publicUrl: pubUrl });
+			try {
+				const dev = await pairDevice(localRelay);
+				const m = await pairMachine(localRelay);
+				const { client: app } = await connectApp(localRelay, dev);
+				const host = await Client.connect(`${localRelay.ws}/ws/host`, m.machineToken);
+				host.send("host.hello", {
+					machineId: m.machineId,
+					hostname: "devbox",
+					roots: ["/home/u/proj"],
+					backends: { herdr: "0.9.3", tmux: "3.4", wt: false, console: false },
+					defaultBackend: "herdr",
+					launchers: ["gentle-shell", "pi"],
+					defaultLauncher: "gentle-shell",
+				});
+				await app.next("hosts.update");
+				const { client: agent, agentId } = await connectAgent(localRelay, m, "loopback-s1");
+				agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+				await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+
+				const reqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+				const res = await app.next((e) => e.re === reqId);
+				expect(res.t).toBe("host.preview.opened");
+				const opened = res.d as { url: string; path: string };
+				expect(opened.url).toBe(opened.path);
+
+				host.close();
+				agent.close();
+				app.close();
+			} finally {
+				await localRelay.stop();
+				cleanup(localRelay);
+			}
+		}
+
+		const publicRelay = await startRelay({ publicUrl: "https://relay.example.com/" });
+		try {
+			const dev = await pairDevice(publicRelay);
+			const m = await pairMachine(publicRelay);
+			const { client: app } = await connectApp(publicRelay, dev);
+			const host = await Client.connect(`${publicRelay.ws}/ws/host`, m.machineToken);
+			host.send("host.hello", {
+				machineId: m.machineId,
+				hostname: "devbox",
+				roots: ["/home/u/proj"],
+				backends: { herdr: "0.9.3", tmux: "3.4", wt: false, console: false },
+				defaultBackend: "herdr",
+				launchers: ["gentle-shell", "pi"],
+				defaultLauncher: "gentle-shell",
+			});
+			await app.next("hosts.update");
+			const { client: agent, agentId } = await connectAgent(publicRelay, m, "public-s1");
+			agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+			await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+
+			const reqId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+			const res = await app.next((e) => e.re === reqId);
+			expect(res.t).toBe("host.preview.opened");
+			const opened = res.d as { url: string; path: string };
+			expect(opened.url).toBe(`https://relay.example.com${opened.path}`);
+
+			host.close();
+			agent.close();
+			app.close();
+		} finally {
+			await publicRelay.stop();
+			cleanup(publicRelay);
+		}
 	});
 });

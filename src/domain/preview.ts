@@ -20,6 +20,15 @@ export interface PreviewSession {
 
 export type PreviewValidation = { ok: true; session: PreviewSession } | { ok: false; status: number; message: string };
 
+function isLoopbackUrl(raw: string): boolean {
+	try {
+		const host = new URL(raw).hostname.toLowerCase();
+		return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+	} catch {
+		return false;
+	}
+}
+
 function agentHasActiveDevPort(statusesJson: string | null | undefined, port: number): boolean {
 	if (!statusesJson) return false;
 	let parsed: Record<string, string> | null = null;
@@ -92,7 +101,7 @@ export class PreviewService {
 
 		const path = `/preview/${token}/`;
 		const base = config.publicUrl?.trim().replace(/\/+$/, "");
-		const url = base ? `${base}${path}` : path;
+		const url = base && !isLoopbackUrl(base) ? `${base}${path}` : path;
 		return { url, path, port: req.port, expiresAt };
 	}
 

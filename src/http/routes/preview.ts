@@ -18,6 +18,7 @@ const STRIP_REQ_HEADERS = new Set([
 	"transfer-encoding",
 	"upgrade",
 	"authorization",
+	"cookie",
 	"content-length",
 	"x-forwarded-for",
 	"x-forwarded-host",
@@ -38,6 +39,7 @@ const STRIP_RES_HEADERS = new Set([
 	"cache-control",
 	"referrer-policy",
 	"x-robots-tag",
+	"set-cookie",
 ]);
 
 function extractTargetPath(rawUrl: string, token: string): string | null {
