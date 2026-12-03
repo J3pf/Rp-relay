@@ -35,6 +35,9 @@ const STRIP_RES_HEADERS = new Set([
 	"transfer-encoding",
 	"upgrade",
 	"content-length",
+	"cache-control",
+	"referrer-policy",
+	"x-robots-tag",
 ]);
 
 function extractTargetPath(rawUrl: string, token: string): string | null {
@@ -125,12 +128,21 @@ export function registerPreview(app: TypeBoxFastifyInstance, c: () => Ctx): void
 			for (const [rawKey, rawVal] of Object.entries(payload.headers ?? {})) {
 				const key = rawKey.toLowerCase();
 				if (STRIP_RES_HEADERS.has(key)) continue;
-				if (key === "location" && rawVal.startsWith("/") && !rawVal.startsWith("//")) {
-					reply.header("location", `/preview/${token}${rawVal}`);
-				} else {
-					reply.header(key, rawVal);
+				if (key === "location") {
+					if (rawVal.startsWith("//")) continue;
+					if (rawVal.startsWith("/")) {
+						reply.header("location", `/preview/${token}${rawVal}`);
+						continue;
+					}
 				}
+				reply.header(key, rawVal);
 			}
+
+			// Re-assert relay security headers last so proxied responses can never overwrite them.
+			reply
+				.header("X-Robots-Tag", "noindex, nofollow")
+				.header("Cache-Control", "no-store")
+				.header("Referrer-Policy", "no-referrer");
 
 			const bodyBuf = payload.bodyBase64 ? Buffer.from(payload.bodyBase64, "base64") : Buffer.alloc(0);
 			return reply.code(payload.status || 200).send(bodyBuf);

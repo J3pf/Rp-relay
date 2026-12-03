@@ -87,7 +87,13 @@ describe("remote localhost dev-server preview tunnel", () => {
 			"host.tunnel.http.res",
 			{
 				status: 302,
-				headers: { "content-type": "text/plain", location: "/dashboard" },
+				headers: {
+					"content-type": "text/plain",
+					location: "/dashboard",
+					"cache-control": "public, max-age=3600",
+					"referrer-policy": "unsafe-url",
+					"x-robots-tag": "index, follow",
+				},
 				bodyBase64: Buffer.from("redirecting").toString("base64"),
 			},
 			{ re: hostTunnelReq.id },
@@ -98,6 +104,7 @@ describe("remote localhost dev-server preview tunnel", () => {
 		expect(httpRes.headers.get("location")).toBe(`/preview/${token}/dashboard`);
 		expect(httpRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
 		expect(httpRes.headers.get("cache-control")).toBe("no-store");
+		expect(httpRes.headers.get("referrer-policy")).toBe("no-referrer");
 		expect(await httpRes.text()).toBe("redirecting");
 
 		// Closing port dynamically invalidates tunnel access
