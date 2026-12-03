@@ -152,6 +152,44 @@ export const HostFileExportResult = Type.Object({
 });
 export type HostFileExportResult = Static<typeof HostFileExportResult>;
 
+export const HostFilesList = Type.Object({
+	machineId: Id,
+	cwd: Type.String({ minLength: 1 }),
+	query: Type.Optional(Type.String({ maxLength: 200 })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type HostFilesList = Static<typeof HostFilesList>;
+
+export const HostFileEntry = Type.Object({
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	size: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+export type HostFileEntry = Static<typeof HostFileEntry>;
+
+export const HostFilesListResult = Type.Object({
+	cwd: Type.String(),
+	files: Type.Array(HostFileEntry),
+	truncated: Type.Boolean(),
+});
+export type HostFilesListResult = Static<typeof HostFilesListResult>;
+
+export const HostFileRead = Type.Object({
+	machineId: Id,
+	cwd: Type.String({ minLength: 1 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	maxBytes: Type.Optional(Type.Integer({ minimum: 1, maximum: 131_072 })),
+});
+export type HostFileRead = Static<typeof HostFileRead>;
+
+export const HostFileReadResult = Type.Object({
+	path: Type.String(),
+	content: Type.String(),
+	size: Type.Integer({ minimum: 0 }),
+	truncated: Type.Boolean(),
+	binary: Type.Optional(Type.Boolean()),
+});
+export type HostFileReadResult = Static<typeof HostFileReadResult>;
+
 export const HostSummary = Type.Object({
 	machineId: Id,
 	hostname: Type.String(),

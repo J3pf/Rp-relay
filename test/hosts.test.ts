@@ -155,6 +155,30 @@ describe("rp-host (/ws/host)", () => {
 		expect((spawnedWt.d as any).worktreePath).toBe("/home/u/.rp-worktrees/proj-feat-remote-wt");
 		expect((spawnedWt.d as any).worktreeBranch).toBe("feat/remote-wt");
 
+		// host.files.list y host.file.read se enrutan al host y vuelven a la app
+		const idFl = app.send("host.files.list", { machineId: m.machineId, cwd: "/home/u/proj", query: "app" });
+		const reqFl = await host.next("host.files.list");
+		expect((reqFl.d as any).query).toBe("app");
+		host.send(
+			"host.files.list.result",
+			{ cwd: "/home/u/proj", files: [{ path: "src/App.kt", size: 42 }], truncated: false },
+			{ re: reqFl.id },
+		);
+		const resFl = await app.next("host.files.list.result");
+		expect(resFl.re).toBe(idFl);
+		expect((resFl.d as any).files).toEqual([{ path: "src/App.kt", size: 42 }]);
+
+		const idFr = app.send("host.file.read", { machineId: m.machineId, cwd: "/home/u/proj", path: "src/App.kt" });
+		const reqFr = await host.next("host.file.read");
+		host.send(
+			"host.file.read.result",
+			{ path: "src/App.kt", content: "fun main() {}", size: 13, truncated: false },
+			{ re: reqFr.id },
+		);
+		const resFr = await app.next("host.file.read.result");
+		expect(resFr.re).toBe(idFr);
+		expect((resFr.d as any).content).toBe("fun main() {}");
+
 		// errores del host llegan a la app
 		const id4 = app.send("host.kill", { machineId: m.machineId, spawnId: "NOPE" });
 		const req4 = await host.next("host.kill");

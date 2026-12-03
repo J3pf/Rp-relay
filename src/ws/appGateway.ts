@@ -283,6 +283,8 @@ export class AppSession {
 			case "host.git_diff":
 			case "host.git_discard":
 			case "host.file_export":
+			case "host.files.list":
+			case "host.file.read":
 				hosts.forward(this.conn, env);
 				return;
 		}
