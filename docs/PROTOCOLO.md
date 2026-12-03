@@ -77,7 +77,7 @@ Historial de la rama activa (últimas **200** entradas de `getBranch()`), ya nor
 { "epoch":"…", "seq": 57, "entries":[ Entry… ], "truncated": true, "lastActivityAt": 1760342400000 }
 ```
 `Entry` = `{ "eid": "<entryId de Pi>", "kind": "user"|"assistant"|"tool_result"|"bash"|"custom"|"compaction"|"branch_summary"|"model_change",
-"at": epochMs, "msg": { …mensaje de Pi tal cual (AgentMessage), con imágenes reemplazadas por {type:"image_ref",mimeType,bytes} } }`.
+"at": epochMs, "msg": { …mensaje de Pi tal cual (AgentMessage), con imágenes reemplazadas por {type:"image_ref",mimeType,bytes,blobId?,filename?,width?,height?,sha256?} } }`.
 
 ### `agent.event` (streaming)
 ```jsonc
@@ -361,8 +361,8 @@ Semántica de topología, persistencia y conversación:
 | `GET` | `/v1/prompts?state=open` | device | preguntas abiertas |
 | `POST` | `/v1/prompts/{id}/answer` | device | `{ answer }` → `200 {ok:true}` / `409 already_resolved` — **usado por los botones de la notificación** |
 | `POST` | `/v1/agents/{id}/messages` | device | igual que `user.message` (para RemoteInput "responder" en notificación de agente terminado) |
-| `POST` | `/v1/blobs` | device/machine | multipart `file` (≤25 MiB) → `{ blobId, sha256, size, mime }` |
-| `GET` | `/v1/blobs/{id}` | machine/device | descarga (TTL 7 días; un device accede a blobs propios o concedidos vía `blob_device_grants` tras `host.file_export`) |
+| `POST` | `/v1/blobs` | device/machine | multipart `file` (≤25 MiB) → `{ blobId, sha256, size, mime }`. Una máquina puede enviar opcionalmente `X-Rp-Blob-Scope: agent_media` + `X-Rp-Agent-Id: <agentId>` para imágenes raster (`image/png`, `image/jpeg`, `image/webp`, `image/gif`, verificadas por magic bytes) de un agente propio no redactado (rechaza redactados con `403`, tipos inválidos con `400`, agente ajeno/inexistente con `404`). |
+| `GET` | `/v1/blobs/{id}` | machine/device | descarga (TTL 7 días; un device accede a blobs propios, concedidos vía `blob_device_grants` tras `host.file_export`, o `agent_media:<agentId>` mientras el agente siga no redactado y su máquina no revocada) |
 | `GET` | `/healthz` | — | `{ ok, version, uptime }` |
 
 ### 7.1 Transporte long-poll (detalle de v1)

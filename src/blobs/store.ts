@@ -11,7 +11,29 @@ import { RelayError } from "../util/errors.js";
 import { DAY, HOUR } from "../util/time.js";
 
 export const BLOB_ID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
+export const AGENT_MEDIA_MIMES = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 const SAFE_MIME_RE = /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,63}$/i;
+
+export function detectRasterImageMime(head: Buffer): string | null {
+	if (head.length >= 8 && head.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) {
+		return "image/png";
+	}
+	if (head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff) {
+		return "image/jpeg";
+	}
+	if (head.length >= 6) {
+		const sig = head.subarray(0, 6).toString("ascii");
+		if (sig === "GIF87a" || sig === "GIF89a") return "image/gif";
+	}
+	if (
+		head.length >= 12 &&
+		head.subarray(0, 4).toString("ascii") === "RIFF" &&
+		head.subarray(8, 12).toString("ascii") === "WEBP"
+	) {
+		return "image/webp";
+	}
+	return null;
+}
 
 export function sanitizeMime(mime: string | undefined): string {
 	const base = (mime ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
@@ -54,12 +76,19 @@ export class BlobStore {
 		return full;
 	}
 
-	async save(stream: Readable, meta: { name?: string; mime?: string; uploadedBy: string }): Promise<BlobRow> {
+	async save(
+		stream: Readable,
+		meta: { name?: string; mime?: string; uploadedBy: string; requireRasterImage?: boolean },
+	): Promise<BlobRow> {
 		const id = ulid();
 		const tmp = join(this.dir, `${id}.part`);
 		const hash = createHash("sha256");
 		let size = 0;
 		let accounted = 0;
+		const headBuf = meta.requireRasterImage ? Buffer.alloc(12) : null;
+		let headLen = 0;
+		let magicChecked = false;
+		const declaredMime = sanitizeMime(meta.mime);
 		const max = this.limits.blobMaxBytes;
 		const totalMax = this.limits.blobTotalMaxBytes ?? 1_073_741_824;
 		const onData = (chunk: Buffer) => {
@@ -67,6 +96,19 @@ export class BlobStore {
 			accounted += chunk.length;
 			this.inFlightBytes += chunk.length;
 			hash.update(chunk);
+			if (headBuf && headLen < headBuf.length) {
+				const copyLen = Math.min(chunk.length, headBuf.length - headLen);
+				chunk.copy(headBuf, headLen, 0, copyLen);
+				headLen += copyLen;
+				if (headLen >= headBuf.length && !magicChecked) {
+					magicChecked = true;
+					const sniffed = detectRasterImageMime(headBuf);
+					if (!sniffed || sniffed !== declaredMime) {
+						stream.destroy(new RelayError("bad_request", "el archivo no es una imagen raster válida"));
+						return;
+					}
+				}
+			}
 			if (size > max) stream.destroy(new RelayError("too_large", `el archivo supera ${max} bytes`));
 			else if (size > totalMax)
 				stream.destroy(new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`));
@@ -77,6 +119,12 @@ export class BlobStore {
 				await pipeline(stream, createWriteStream(tmp, { mode: 0o600 }));
 				if ((stream as { truncated?: boolean }).truncated)
 					throw new RelayError("too_large", `el archivo supera ${max} bytes`);
+				if (headBuf && !magicChecked) {
+					const sniffed = detectRasterImageMime(headBuf.subarray(0, headLen));
+					if (!sniffed || sniffed !== declaredMime) {
+						throw new RelayError("bad_request", "el archivo no es una imagen raster válida");
+					}
+				}
 			} catch (e) {
 				await rm(tmp, { force: true });
 				if (e instanceof RelayError) throw e;
