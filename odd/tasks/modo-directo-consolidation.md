@@ -39,6 +39,34 @@ Phase 1 (this document's write) is discovery only: no source edits, commits, mer
 - "Release generated" for this repo = tag push runs `.github/workflows/release.yml` → `verify` → `docker` (ghcr multi-arch) → `github-release` (packed tarball, installed and `--version` checked, attached with the curated notes). The `npm` job is skipped unless `vars.RP_PUBLISH_NPM=true`.
 - Push, tag, release and any branch deletion remain explicit human decisions.
 
+### S9 — The wire version and the feature version are different things
+- `PROTOCOLO-V2.md` §11 documents that the envelope `v` stays `1` while `PROTOCOL_VERSION` rises to `2`. The code stamps `v: PROTOCOL_VERSION` in `packages/protocol/src/envelope.ts:69`, so every relay→peer frame today carries `v: 2`. A v1 promise that rests on clients accepting any integer is not a promise.
+- Add `WIRE_VERSION = 1`; `envelope()` stamps `WIRE_VERSION`; gateway validation accepts `[MIN_PROTOCOL_VERSION, WIRE_VERSION]`. `PROTOCOL_VERSION = 2` remains the feature generation, negotiated through hello capabilities, never stamped on a frame.
+- A test must assert the `v` of an outbound frame actually received by a peer is `1`, and that a v1-shaped peer parses it.
+
+### S10 — Redaction always wins over sealed content
+- `src/push/dispatcher.ts:449-450` selects the machine-sealed body for every prompt with one, bypassing the `redacted` branch at `:274-278`. A device configured for redacted notifications would receive full prompt content. Review findings `R3-001` and `R4-001` are this defect.
+- Sealed selection must be gated on `!redacted`; the redacted path keeps producing `title = agentLabel`, `message = null`, no options, `redacted: true`.
+
+### S11 — Sealed content only reaches peers that advertised `enc1`
+- `prompt.opened` is broadcast to every app connection (`src/domain/prompts.ts:37`) and `summaries.prompt()` spreads the whole prompt payload, including the per-device `push[]` map of sealed bodies. One updated phone plus one v1 phone puts opaque content in front of a peer that cannot open it, and leaks other devices' sealed bodies to every app.
+- App connections must record the `caps` advertised in `app.hello`. `prompt.opened` must never carry `push[]`, and a connection without `enc1` must receive a content-free variant instead of sealed fields.
+
+### S12 — Documented install and upgrade commands work
+- `docs/INSTALACION.md:29` and `:148` were moved to the v0.10.0 tag path but still name `j3pf-rp-relay-0.5.5.tgz`, a package that does not exist (`R3-002`, `R4-002`). Following the docs must produce a working install.
+
+### S13 — Release notes state exactly what shipped
+- The notes claim "el relay deja de poder leer el contenido" and `PROTOCOLO-V2.md:187` claims the relay stops computing previews. Both are false as implemented: `src/domain/agents.ts:63-77` still builds `lastMessagePreview` from stored text, `src/domain/mesh/topology.ts:449-456` still truncates comm text into `lastPreview`, and `src/db/repos/events.ts:16-27` still persists whole event payloads.
+- The notes must name which paths are opaque (sealed prompt content and push bodies addressed to a device that advertised `enc1`) and which still derive previews server-side. An overclaiming privacy promise is the worst defect in this consolidation.
+
+### S14 — The protocol document lists only what ships
+- `PROTOCOLO-V2.md` §4 lists sealed fields (`agent.event` text/preview/detail, `prompt.settled.preview`, `agent.snapshot[].lastPreview`, mesh text) that the schema still types as plain strings (`mesh.ts:38,141`, `app.ts:55,79`, `common.ts:37-38`). A v2 peer that follows the document has its frames rejected today.
+- The document must describe the implemented sealed surface and name the unimplemented fields as follow-ups.
+
+### S15 — Bounded input and truthful CLI documentation
+- `PushPromptBody.message` lost its `maxLength: 500` bound when it became `SealedText`; restore it on the plaintext branch of the union.
+- `rp-relay pair --json` returns `{ code, uri?, relayUrl, expiresAt }` and no keys; it is documented as if it returned keys. Align code and notes, with `uri` present for the machine branch too.
+
 ## Tasks
 
 - T1 [done] (S1, S2): Branch inventory with per-branch evidence and disposition — 1 MERGE, 8 SUPERSEDED, 0 ARCHIVE; routes: parent inline (read-only git) ; commit: `2f4a6a2` carries the doc
@@ -65,4 +93,17 @@ Phase 1 (this document's write) is discovery only: no source edits, commits, mer
 - L10 (Phase 2, slice boundary): 1649 authored changed lines in 13 commits, past the ~400-line review slice. Delivery shape: one linear landing of the rebased feature branch (this repo has 0 merge commits and squash/rebase deliveries), with the release unit and the compatibility test as separable tail commits (`94e62fd`, `2f4a6a2`) for review.
 - L11 (native review, recorded UNAVAILABLE): `gentle_review_run` on `7093e46..dc1ebf7` (baseRef `7093e46`, committedOnly, lenses risk/resilience/reliability, escalated item 1) froze tier high (1705 changed lines, correction budget 200) and ran the three lens reviewers to `stopReason: stop`, then failed at the refuter stage with `Reviewer completion failed for review-refuter: 400: {"type":"server_error","message":"Model kimi-k2.7-code isn't included in OpenCode Go."}` from provider `opencode-go`, `mutation_performed: false`. Bound STATUS (`review-c5521e357d3ebbd3`) reoffers exactly one slot, `review.capture-refuter` (`reason_code: provider_refuter_required`); resubmitting it reproduces the same deterministic 400, so it was not retried. The lens outputs were never admitted and are therefore **not findings**: this candidate has **no native review verdict**. Lineage `review-c5521e357d3ebbd3` stays in `reviewing` at generation 1 and is not abandoned or recovered. Decision (orchestrator): recorded here as unavailable; the refuter model is harness configuration for the whole machine and stays with the owner, not with this repository.
 - L12 (follow-ups, not silently inherited): CI `push` run for `dc1ebf7` is `47043937543` (conclusion `success`). `npm audit` reports 13 advisories on the installed tree (2 critical: `cross-spawn` 7.0.0-7.0.6, `websocket-driver` <=0.8.1; 3 high: `follow-redirects` 1.16.0-1.16.1, `node-forge` <=1.4.3, `ws` 8.0.0-8.22.2 — the only direct one; 8 moderate). None was chased inside the 0.10.0 unit on purpose: dependency upgrades are their own decision and their own review slice.
+- T11 [pending] (S9): split `WIRE_VERSION` from `PROTOCOL_VERSION`, stamp frames with the wire version, validate against it, and assert the received `v` — routes: worker ; commit: pending
+- T12 [pending] (S10): gate sealed push selection on `!redacted` so the redaction path keeps winning — routes: worker ; commit: pending
+- T13 [pending] (S11): per-connection `enc1` capability, strip `push[]` from `prompt.opened`, content-free variant for non-`enc1` peers — routes: worker ; commit: pending
+- T14 [pending] (S12): fix the tarball names in `docs/INSTALACION.md` — routes: worker ; commit: pending
+- T15 [pending] (S13): rewrite the release notes to the shipped opacity boundary — routes: worker ; commit: pending
+- T16 [pending] (S14): align `PROTOCOLO-V2.md` §4/§10/§11 with the implemented sealed surface — routes: worker ; commit: pending
+- T17 [pending] (S15): restore `maxLength: 500` on `PushPromptBody.message` and fix `pair --json` (`uri` for machines, no keys claim) — routes: worker ; commit: pending
+- T18 [pending] (S9-S15): `npm run check` green plus the new assertions (outbound `v`, redaction over sealed, non-`enc1` peer) — routes: parent verify ; commit: pending
+- T19 [pending] (S9, follow-up D4): the v1 app case asserts non-closure only indirectly — tighten it — routes: follow-up ; commit: pending
+- T20 [pending] (S12, follow-up D7): the migration test reconstructs "schema 9" from today's files — pin a fixture instead — routes: follow-up ; commit: pending
+- T21 [pending] (S15, follow-up): 1 MiB frame headroom under base64 inflation — routes: follow-up ; commit: pending
+- T22 [pending] (deps, follow-up): 13 advisories (2 critical, 3 high, 8 moderate; `ws` the only direct one) — its own slice, not this release — routes: follow-up ; commit: pending
 
+- L13 (correction round, orchestrator verdict): the native refuter ran on the fixed model `opencode-go/glm-5.3-flash` and returned `correction_required` with four frozen findings, all `CRITICAL` and provider-corroborated: `R3-001`/`R4-001` (the sealed push bypasses the redacted path, `src/push/dispatcher.ts:449-450`) and `R3-002`/`R4-002` (`docs/INSTALACION.md:29` and `:148` point at the v0.10.0 tag but still request `j3pf-rp-relay-0.5.5.tgz`). Both are mine, both are real, and both are introduced by this consolidation. Independently, the orchestrator's verifier raised four more that the refuter did not freeze: D1 the envelope stamps `v: 2` while the contract says `v` stays `1` (the v1 promise rests on client leniency), D2 `PROTOCOLO-V2` §4 lists sealed fields that the schema does not implement, D3 the release notes overclaim privacy (previews are still computed server-side), D6 `pair --json` is documented as returning keys. Decisions recorded here as S9-S15 and tasks T11-T18; D4/D7 and the 1 MiB headroom and the dependency advisories become T19-T22. The tag stays blocked until the privacy claim is true.
