@@ -1,7 +1,7 @@
 {
   "name": "@j3pf/rp-protocol",
-  "version": "0.9.1",
-  "description": "Esquemas TypeBox del protocolo RP v1 (Plugin ⇄ Relay ⇄ App) y fixtures de contrato",
+  "version": "0.10.0",
+  "description": "Esquemas TypeBox del protocolo RP v2, retrocompatible con v1 (Plugin ⇄ Relay ⇄ App), y fixtures de contrato",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",

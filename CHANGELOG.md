@@ -7,6 +7,19 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-03
+
+### Añadido
+- **Protocolo v2: cifrado de extremo a extremo (`enc1`)** (aditivo; `docs/PROTOCOLO-V2.md`): primitivas de clave pública por par (máquina ⇄ dispositivo), sobre `sealed` opaco con AAD ligado a tipo e id, y `SealedText = string | sealed` en los campos de contenido (`title`, `message`, etiquetas de opción). Una máquina que no conoce la clave del dispositivo sigue enviando el cuerpo en claro de v1.
+- **Directorio de claves públicas**: `machines.update` y `GET /v1/machines` publican `pubkey`, y `POST /v1/pair/{machine,device}` aceptan `pubkey` opcional. Sólo se guarda la mitad pública (migración `0010_pubkeys.sql`).
+- **Push sellado por dispositivo**: la máquina puede adjuntar un cuerpo sellado por dispositivo al prompt; el relay lo entrega sin poder leerlo (`push.notify` y el outbox) y cae al cuerpo en claro cuando no hay clave.
+- **Perfil embebible de host único** (`profile: "single-host"`): relay sin token de admin automático, sin backups programados, sin watchdog y sin renovación ACME, pensado para incrustarse en un host ya gestionado.
+- **Salida de emparejamiento legible por máquina y renderizador QR genérico** en la CLI (`rp-relay pair --json`, `rp-relay qr`).
+
+### Cambiado
+- `PROTOCOL_VERSION` pasa a **2** y `MIN_PROTOCOL_VERSION` sigue en **1**: el relay habla v2 y **acepta clientes v1** (PROTOCOLO §3.3). Fijado por `test/protocol-v1-compat.test.ts`.
+- La migración de claves públicas se numera `0010_pubkeys.sql` (nunca `0006`) para que se aplique en instalaciones que ya están en el esquema 9; cubierto por `test/migration-0010.test.ts` (base en v9 y base vacía).
+
 ## [0.9.1] - 2026-12-02
 
 ### Añadido
