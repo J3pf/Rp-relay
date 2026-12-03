@@ -351,10 +351,13 @@ it("sólo entrega contenido sellado a los pares que anunciaron enc1, y nunca el 
 	agent.client.send("prompt.open", {
 		...promptBody(agent.agentId),
 		promptId,
+		sealedFor: dev.deviceId,
 		title: sealedTitle,
 		push: [{ deviceId: dev.deviceId, body: deviceBody }],
 	});
 
+	// El contenido sellado va atado a (máquina, dispositivo): lo recibe la conexión `enc1` de ese
+	// dispositivo, y sólo ella. Cualquier otra conexión ve la forma sin contenido.
 	const opened = await updated.client.next("prompt.opened");
 	const openedForUpdated = opened.d as Record<string, unknown>;
 	expect(openedForUpdated.title).toEqual(sealedTitle);

@@ -37,17 +37,27 @@ export class PromptService {
 		const opened = summaries.prompt(row) as unknown as Record<string, unknown>;
 		// `push[]` lleva los cuerpos sellados por dispositivo: son de la máquina, nunca de otra app.
 		delete opened.push;
+		// El contenido sellado va atado al par (máquina, dispositivo): un `prompt.opened` difundido no puede
+		// llevarlo, porque otro dispositivo `enc1` recibiría un cifrado que no puede autenticar. Se difunde la
+		// forma sin contenido y el cuerpo sellado de cada dispositivo viaja sólo en su `push.notify`.
 		const carried = carriesSealedContent(opened);
-		hub.broadcastApps(envelope("prompt.opened", opened), {
-			mode: "foreground",
-			...(carried ? { filter: (c: AppConn) => c.enc1 === true } : {}),
-		});
-		if (carried) {
-			// Un par sin `enc1` no puede abrir el contenido: recibe la forma sin contenido, no datos cifrados.
+		const sealedFor = typeof opened.sealedFor === "string" ? opened.sealedFor : null;
+		if (!carried) {
+			hub.broadcastApps(envelope("prompt.opened", opened), { mode: "foreground" });
+		} else if (sealedFor) {
+			// La clave del par (máquina, dispositivo) sólo la tiene ese dispositivo: el contenido sellado va a sus
+			// conexiones `enc1` y a nadie más; el resto recibe la forma sin contenido.
+			hub.broadcastApps(envelope("prompt.opened", opened), {
+				mode: "foreground",
+				filter: (c: AppConn) => c.deviceId === sealedFor && c.enc1 === true,
+			});
 			hub.broadcastApps(envelope("prompt.opened", withoutSealedContent(opened)), {
 				mode: "foreground",
-				filter: (c: AppConn) => c.enc1 !== true,
+				filter: (c: AppConn) => c.deviceId !== sealedFor || c.enc1 !== true,
 			});
+		} else {
+			// Sellado sin destinatario declarado: nadie puede abrirlo, así que no se difunde.
+			hub.broadcastApps(envelope("prompt.opened", withoutSealedContent(opened)), { mode: "foreground" });
 		}
 		dispatcher.promptOpened(row);
 		publisher.agent(agentId);

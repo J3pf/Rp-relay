@@ -73,6 +73,7 @@ sigue recibiendo y enviando texto en claro.
 | Mensaje | Campos |
 |---|---|
 | `prompt.open` | `title`, `message`, `options[].label` |
+| `prompt.open.sealedFor` | dispositivo destinatario del contenido sellado (la clave es del par máquina ⇄ dispositivo) |
 | push del prompt (cuerpo por dispositivo) | el objeto sellado completo (`push[]`) |
 
 **Pendiente, no implementado en 0.10.0** — el esquema todavía los fuerza a cadena en claro y un peer que
@@ -196,9 +197,11 @@ documenta en el release.
 - Un cliente `enc1` que habla con un extremo sin `enc1` degrada a claro, y lo dice en la UI.
 - El relay **nunca** descifra ni valida contenido sellado: lo trata como cadena opaca para almacenar, paginar
   y reenviar.
-- El contenido sellado sólo se entrega a conexiones que anunciaron `enc1`; a las demás se les manda la forma
-  sin contenido (`redacted: true`), nunca datos cifrados que no pueden abrir. La redacción configurada gana
-  siempre sobre el contenido sellado.
+- El contenido sellado sólo se entrega a conexiones que anunciaron `enc1` **y** que pertenecen al dispositivo
+  para el que se selló (`prompt.open.sealedFor`); a las demás se les manda la forma sin contenido
+  (`redacted: true`), nunca datos cifrados que no pueden abrir. Sin `sealedFor`, el contenido sellado no se
+  difunde en `prompt.opened` y viaja únicamente en el push de cada dispositivo.
+- La redacción configurada gana siempre sobre el contenido sellado, tanto en el push como en `prompt.opened`.
 
 ## 12. Pendiente de decidir en implementación (no bloquea el contrato)
 

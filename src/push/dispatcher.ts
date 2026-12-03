@@ -448,7 +448,14 @@ export class PushDispatcher {
 		// el sobre v1 ajustado por motivos de tamaño (`preFitted`) sigue siendo el camino.
 		// La redacción manda: un dispositivo que pidió contenido redactado no recibe el cuerpo sellado completo.
 		const sealed = preFitted.redacted === true || kind !== "prompt" ? null : this.sealedPromptBody(ref, d.id);
-		const full: Record<string, unknown> = sealed ? { pushId, enc: sealed } : { ...preFitted, pushId };
+		// Un prompt con contenido sellado y sin cuerpo para ESTE dispositivo no puede caer al cuerpo en claro:
+		// llevaría objetos `sealed` donde el par v1 espera texto. Recibe la forma sin contenido.
+		const opaque = !sealed && kind === "prompt" && this.promptContentIsSealed(ref);
+		const full: Record<string, unknown> = sealed
+			? { pushId, enc: sealed }
+			: opaque
+				? { ...preFitted, pushId, title: preFitted.agentLabel ?? "", message: null, options: [], redacted: true }
+				: { ...preFitted, pushId };
 		const res: PushResult = { deviceId: d.id, direct: "off", fcm: "off", apns: "off" };
 		const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;
 
@@ -506,7 +513,12 @@ export class PushDispatcher {
 			try {
 				const apnsConfig = this.c().config.apns;
 				const environment = d.apns_env ?? apnsConfig?.env ?? "production";
-				const apnsBody = sealed || !preFittedApns ? full : { ...preFittedApns, pushId };
+				// APNs necesita su diccionario `aps` para pintar y despertar: el cuerpo sellado viaja al lado.
+				const apnsBody = sealed
+					? { ...(preFittedApns ?? preFitted), pushId, enc: sealed }
+					: preFittedApns
+						? { ...preFittedApns, pushId }
+						: full;
 				const apnsMsg = {
 					host: (environment === "sandbox" ? "api.development.push.apple.com" : "api.push.apple.com") as
 						| "api.push.apple.com"
@@ -544,6 +556,24 @@ export class PushDispatcher {
 	 * Cuerpo de push que la máquina ya selló para este dispositivo (PROTOCOLO-V2 §10).
 	 * Si no hay uno, el llamante construye el cuerpo v1 en claro.
 	 */
+	/** ¿El contenido del prompt (`title`/`message`/etiquetas) viaja sellado? Entonces ningún envío en claro lo lleva. */
+	private promptContentIsSealed(promptId: string): boolean {
+		const row = this.c().repos.prompts.get(promptId);
+		if (!row) return false;
+		try {
+			const payload = JSON.parse(row.payload) as {
+				title?: unknown;
+				message?: unknown;
+				options?: { label?: unknown }[];
+			};
+			const sealed = (v: unknown) => typeof v === "object" && v !== null && (v as { s?: unknown }).s === 1;
+			if (sealed(payload.title) || sealed(payload.message)) return true;
+			return Array.isArray(payload.options) && payload.options.some((o) => sealed(o?.label));
+		} catch {
+			return false;
+		}
+	}
+
 	private sealedPromptBody(promptId: string, deviceId: string): unknown | null {
 		const row = this.c().repos.prompts.get(promptId);
 		if (!row) return null;

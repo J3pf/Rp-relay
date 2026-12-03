@@ -131,3 +131,28 @@ it("un agente redactado nunca recibe el cuerpo sellado: la redacción manda", as
 	expect(JSON.stringify(body)).not.toContain("rm -rf build");
 	expect(JSON.stringify(body)).not.toContain("cuerpo-sellado");
 });
+
+it("un prompt sellado sin cuerpo para este dispositivo no cae al cuerpo en claro", async () => {
+	const dev = await directDevice("Móvil sin cuerpo");
+	const machine = await pairMachine(t, "pc-push-sin-cuerpo");
+	const agent = await connectAgent(t, machine, "sess-push-sin-cuerpo");
+	const app = await connectApp(t, dev, "direct");
+
+	agent.client.send("prompt.open", {
+		...promptBody(agent.agentId),
+		promptId: newMessageId(),
+		title: sealedBody,
+		message: sealedBody,
+		options: [{ id: "a", label: sealedBody }],
+	});
+
+	const notify = await app.client.next("push.notify");
+	const body = (notify.d as { body: Record<string, unknown> }).body;
+	// ni `enc` (no hay cuerpo para este dispositivo) ni objetos sellados dentro de la forma v1
+	expect(body.enc).toBeUndefined();
+	expect(body.redacted).toBe(true);
+	expect(body.message).toBeNull();
+	expect(body.options).toEqual([]);
+	expect(typeof body.title).toBe("string");
+	expect(JSON.stringify(body)).not.toContain("cuerpo-sellado-0123456789");
+});

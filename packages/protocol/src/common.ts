@@ -96,6 +96,12 @@ export const PromptOpen = Type.Object({
 	category: PromptCategory,
 	title: SealedText,
 	message: OptNullable(SealedText),
+	/**
+	 * Dispositivo para el que se sella el contenido (PROTOCOLO-V2 §4): la clave es del par
+	 * (máquina, dispositivo), así que sólo ese dispositivo puede abrirlo. Sin este campo, el contenido
+	 * sellado no se difunde a ninguna conexión y viaja únicamente en el push de cada dispositivo.
+	 */
+	sealedFor: Type.Optional(Id),
 	options: Type.Optional(Type.Array(Option)),
 	allowFreeText: Type.Optional(Type.Boolean()),
 	placeholder: OptNullable(Type.String()),
