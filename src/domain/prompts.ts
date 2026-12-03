@@ -1,4 +1,11 @@
-import { type Answer, envelope, type PromptOpen, type PromptResolved, type PromptState } from "@j3pf/rp-protocol";
+import {
+	type Answer,
+	carriesSealedText,
+	envelope,
+	type PromptOpen,
+	type PromptResolved,
+	type PromptState,
+} from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
 import type { PromptRow } from "../db/repos/index.js";
 import { MINUTE } from "../util/time.js";
@@ -40,7 +47,7 @@ export class PromptService {
 		// El contenido sellado va atado al par (máquina, dispositivo): un `prompt.opened` difundido no puede
 		// llevarlo, porque otro dispositivo `enc1` recibiría un cifrado que no puede autenticar. Se difunde la
 		// forma sin contenido y el cuerpo sellado de cada dispositivo viaja sólo en su `push.notify`.
-		const carried = carriesSealedContent(opened);
+		const carried = carriesSealedText(opened as Parameters<typeof carriesSealedText>[0]);
 		const sealedFor = typeof opened.sealedFor === "string" ? opened.sealedFor : null;
 		if (!carried) {
 			hub.broadcastApps(envelope("prompt.opened", opened), { mode: "foreground" });
@@ -227,18 +234,7 @@ export class PromptService {
 	}
 }
 
-function isSealedValue(value: unknown): boolean {
-	return typeof value === "object" && value !== null && (value as { s?: unknown }).s === 1;
-}
-
-/** ¿El prompt lleva contenido sellado (título, mensaje o etiqueta de opción)? */
-function carriesSealedContent(p: Record<string, unknown>): boolean {
-	if (isSealedValue(p.title) || isSealedValue(p.message)) return true;
-	const options = p.options;
-	return Array.isArray(options) && options.some((o) => isSealedValue((o as { label?: unknown }).label));
-}
-
-/** Variante sin contenido para pares sin `enc1` (PROTOCOLO-V2 §6): se conserva la identidad, no el texto. */
+/** Variante sin contenido para quien no puede abrir el contenido sellado (PROTOCOLO-V2 §11). */
 function withoutSealedContent(p: Record<string, unknown>): Record<string, unknown> {
-	return { ...p, title: p.agentLabel ?? "", message: null, options: [], redacted: true };
+	return { ...p, title: p.agentLabel ?? "", message: null, options: [], questions: null, redacted: true };
 }

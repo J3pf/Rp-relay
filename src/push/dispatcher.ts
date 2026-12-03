@@ -1,4 +1,4 @@
-import { envelope, type NotifyCategory, type PushPromptBody } from "@j3pf/rp-protocol";
+import { carriesSealedText, envelope, type NotifyCategory, type PushPromptBody } from "@j3pf/rp-protocol";
 import type { Logger } from "pino";
 import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
@@ -189,6 +189,11 @@ export function fitBody<T extends Record<string, unknown>>(body: T, maxBytes = M
 		dropOverflowFields(cloned, maxBytes);
 	}
 	return cloned as T;
+}
+
+/** Forma sin contenido (PROTOCOLO-V2 §11): identidad y nada más, para quien no puede abrir el contenido. */
+function withoutPromptContent(body: Record<string, unknown>): Record<string, unknown> {
+	return { ...body, title: body.agentLabel ?? "", message: null, options: [], questions: null, redacted: true };
 }
 
 function wrapApnsPayload(enc: { n: string; c: string }, kind: PushKindName) {
@@ -454,7 +459,7 @@ export class PushDispatcher {
 		const full: Record<string, unknown> = sealed
 			? { pushId, enc: sealed }
 			: opaque
-				? { ...preFitted, pushId, title: preFitted.agentLabel ?? "", message: null, options: [], redacted: true }
+				? withoutPromptContent({ ...preFitted, pushId })
 				: { ...preFitted, pushId };
 		const res: PushResult = { deviceId: d.id, direct: "off", fcm: "off", apns: "off" };
 		const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;
@@ -513,11 +518,14 @@ export class PushDispatcher {
 			try {
 				const apnsConfig = this.c().config.apns;
 				const environment = d.apns_env ?? apnsConfig?.env ?? "production";
-				// APNs necesita su diccionario `aps` para pintar y despertar: el cuerpo sellado viaja al lado.
+				// `wrapApnsPayload` pone el diccionario `aps` fuera del cuerpo: aquí sólo va el sobre, sin mezclar
+				// contenido del prompt con el cifrado. La redacción por opacidad también manda en APNs.
 				const apnsBody = sealed
-					? { ...(preFittedApns ?? preFitted), pushId, enc: sealed }
+					? { pushId, enc: sealed }
 					: preFittedApns
-						? { ...preFittedApns, pushId }
+						? opaque
+							? withoutPromptContent({ ...preFittedApns, pushId })
+							: { ...preFittedApns, pushId }
 						: full;
 				const apnsMsg = {
 					host: (environment === "sandbox" ? "api.development.push.apple.com" : "api.push.apple.com") as
@@ -561,14 +569,8 @@ export class PushDispatcher {
 		const row = this.c().repos.prompts.get(promptId);
 		if (!row) return false;
 		try {
-			const payload = JSON.parse(row.payload) as {
-				title?: unknown;
-				message?: unknown;
-				options?: { label?: unknown }[];
-			};
-			const sealed = (v: unknown) => typeof v === "object" && v !== null && (v as { s?: unknown }).s === 1;
-			if (sealed(payload.title) || sealed(payload.message)) return true;
-			return Array.isArray(payload.options) && payload.options.some((o) => sealed(o?.label));
+			const payload = JSON.parse(row.payload) as Parameters<typeof carriesSealedText>[0];
+			return carriesSealedText(payload);
 		} catch {
 			return false;
 		}

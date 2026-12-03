@@ -211,3 +211,20 @@ export async function openJson<T = unknown>(key: CryptoKey, value: SealedText, a
 		return null;
 	}
 }
+
+/** ¿Este cuerpo de prompt lleva contenido sellado? Cubre título, mensaje, opciones y opciones de cuestionario. */
+export function carriesSealedText(payload: {
+	title?: unknown;
+	message?: unknown;
+	options?: { label?: unknown }[];
+	questions?: { options?: { label?: unknown }[] }[];
+}): boolean {
+	const isSealed = (value: unknown) =>
+		typeof value === "object" && value !== null && (value as { s?: unknown }).s === 1;
+	if (isSealed(payload.title) || isSealed(payload.message)) return true;
+	if (Array.isArray(payload.options) && payload.options.some((o) => isSealed(o?.label))) return true;
+	return (
+		Array.isArray(payload.questions) &&
+		payload.questions.some((q) => (q?.options ?? []).some((o) => isSealed(o?.label)))
+	);
+}

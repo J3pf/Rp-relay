@@ -374,3 +374,48 @@ it("sólo entrega contenido sellado a los pares que anunciaron enc1, y nunca el 
 	expect(JSON.stringify(openedForUpdated)).not.toContain("cuerpo-sellado");
 	expect(JSON.stringify(openedForLegacy)).not.toContain("cuerpo-sellado");
 });
+
+it("otra conexión enc1 de un dispositivo distinto no recibe el contenido sellado", async () => {
+	const target = await pairDevice(t, "Destino");
+	const other = await pairDevice(t, "Otro");
+	const machine = await pairMachine(t, "pc-prompts-multidevice");
+	const agent = await connectAgent(t, machine, "sess-prompts-multidevice");
+	const targetApp = await connectApp(t, target, "foreground", ["enc1"]);
+	const otherApp = await connectApp(t, other, "foreground", ["enc1"]);
+
+	const sealedTitle = { s: 1, k: "AbCdEfGhIjKlMnOpQrStUv", n: "0123456789-_abcd", c: "titulo-sellado-0123456789" };
+	agent.client.send("prompt.open", {
+		...promptBody(agent.agentId),
+		promptId: promptBody(agent.agentId).promptId,
+		sealedFor: target.deviceId,
+		title: sealedTitle,
+	});
+
+	const forTarget = (await targetApp.client.next("prompt.opened")).d as Record<string, unknown>;
+	expect(forTarget.title).toEqual(sealedTitle);
+
+	// mismo `enc1`, otro dispositivo: la clave del par no es la suya
+	const forOther = (await otherApp.client.next("prompt.opened")).d as Record<string, unknown>;
+	expect(forOther.title).not.toEqual(sealedTitle);
+	expect(forOther.redacted).toBe(true);
+	expect(JSON.stringify(forOther)).not.toContain("titulo-sellado");
+});
+
+it("sin sealedFor el contenido sellado no se difunde a nadie", async () => {
+	const dev = await pairDevice(t, "Sin destinatario");
+	const machine = await pairMachine(t, "pc-prompts-sin-for");
+	const agent = await connectAgent(t, machine, "sess-prompts-sin-for");
+	const app = await connectApp(t, dev, "foreground", ["enc1"]);
+
+	const sealedTitle = { s: 1, k: "AbCdEfGhIjKlMnOpQrStUv", n: "0123456789-_abcd", c: "titulo-sellado-0123456789" };
+	agent.client.send("prompt.open", {
+		...promptBody(agent.agentId),
+		promptId: promptBody(agent.agentId).promptId,
+		title: sealedTitle,
+	});
+
+	const opened = (await app.client.next("prompt.opened")).d as Record<string, unknown>;
+	expect(opened.title).not.toEqual(sealedTitle);
+	expect(opened.redacted).toBe(true);
+	expect(JSON.stringify(opened)).not.toContain("titulo-sellado");
+});
