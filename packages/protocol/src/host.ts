@@ -197,6 +197,7 @@ export const HostTermSnapshot = Type.Object({
 	paneId: Type.String({ minLength: 1, maxLength: 128 }),
 	backend: Type.Optional(TermBackend),
 	lines: Type.Optional(Type.Integer({ minimum: 10, maximum: 500 })),
+	ifNoneMatch: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 });
 export type HostTermSnapshot = Static<typeof HostTermSnapshot>;
 
@@ -205,6 +206,8 @@ export const HostTermSnapshotResult = Type.Object({
 	content: Type.String(),
 	ok: Type.Boolean(),
 	truncated: Type.Optional(Type.Boolean()),
+	etag: Type.Optional(Type.String({ maxLength: 64 })),
+	unchanged: Type.Optional(Type.Boolean()),
 	error: Type.Optional(Type.String()),
 });
 export type HostTermSnapshotResult = Static<typeof HostTermSnapshotResult>;
