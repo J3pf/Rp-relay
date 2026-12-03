@@ -52,6 +52,12 @@ export const HerdrTarget = Type.Union([
 		direction: Type.Union([Type.Literal("right"), Type.Literal("down")]),
 	}),
 ]);
+export const HostWorktreeSpec = Type.Object({
+	branch: Type.String({ minLength: 1, maxLength: 120 }),
+	baseRef: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+});
+export type HostWorktreeSpec = Static<typeof HostWorktreeSpec>;
+
 export const HostSpawn = Type.Object({
 	machineId: Id,
 	cwd: Type.String(),
@@ -69,6 +75,7 @@ export const HostSpawn = Type.Object({
 	herdrTarget: Type.Optional(HerdrTarget),
 	initialPrompt: Type.Optional(Type.String()),
 	sessionId: Type.Optional(Type.String()),
+	worktree: Type.Optional(HostWorktreeSpec),
 });
 export type HostSpawn = Static<typeof HostSpawn>;
 export const HostSpawned = Type.Object({
@@ -83,6 +90,8 @@ export const HostSpawned = Type.Object({
 			blockId: Type.String(),
 		}),
 	),
+	worktreePath: OptNullable(Type.String()),
+	worktreeBranch: OptNullable(Type.String()),
 });
 export const HostKill = Type.Object({ machineId: Id, spawnId: Id });
 export const HostGitDiff = Type.Object({

@@ -130,6 +130,31 @@ describe("rp-host (/ws/host)", () => {
 		expect(spawnedResume.re).toBe(idResume);
 		expect((spawnedResume.d as any).spawnId).toBe("SP-RESUME");
 
+		// host.spawn con worktree pasa intacto al host y devuelve worktreePath/worktreeBranch
+		const idWt = app.send("host.spawn", {
+			machineId: m.machineId,
+			cwd: "/home/u/proj",
+			worktree: { branch: "feat/remote-wt", baseRef: "main" },
+		});
+		const reqWt = await host.next("host.spawn");
+		expect((reqWt.d as any).worktree).toEqual({ branch: "feat/remote-wt", baseRef: "main" });
+		host.send(
+			"host.spawned",
+			{
+				spawnId: "SP-WT",
+				backend: "tmux",
+				herdr: null,
+				tmuxSession: "rp-wt",
+				worktreePath: "/home/u/.rp-worktrees/proj-feat-remote-wt",
+				worktreeBranch: "feat/remote-wt",
+			},
+			{ re: reqWt.id },
+		);
+		const spawnedWt = await app.next("host.spawned");
+		expect(spawnedWt.re).toBe(idWt);
+		expect((spawnedWt.d as any).worktreePath).toBe("/home/u/.rp-worktrees/proj-feat-remote-wt");
+		expect((spawnedWt.d as any).worktreeBranch).toBe("feat/remote-wt");
+
 		// errores del host llegan a la app
 		const id4 = app.send("host.kill", { machineId: m.machineId, spawnId: "NOPE" });
 		const req4 = await host.next("host.kill");
