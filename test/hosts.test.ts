@@ -439,4 +439,56 @@ describe("rp-host (/ws/host)", () => {
 		app.close();
 		host.close();
 	});
+
+	it("enruta host.term.snapshot y host.term.input entre app y host", async () => {
+		const dev = await pairDevice(t);
+		const m = await pairMachine(t);
+		const host = await connectHost(m);
+		const { client: app } = await connectApp(t, dev);
+
+		const snapId = app.send("host.term.snapshot", {
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			lines: 80,
+		});
+		const hostSnapReq = await host.next("host.term.snapshot");
+		expect(hostSnapReq.d).toEqual({
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			lines: 80,
+		});
+		host.send(
+			"host.term.snapshot.result",
+			{ paneId: "pane-42", content: "$ npm test\nAll passed", ok: true },
+			{ re: hostSnapReq.id },
+		);
+		const appSnapRes = await app.next((e) => e.re === snapId);
+		expect(appSnapRes.t).toBe("host.term.snapshot.result");
+		expect((appSnapRes.d as any).content).toContain("All passed");
+
+		const inputId = app.send("host.term.input", {
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			text: "ls -la",
+			keys: ["Enter"],
+		});
+		const hostInputReq = await host.next("host.term.input");
+		expect(hostInputReq.d).toEqual({
+			machineId: m.machineId,
+			paneId: "pane-42",
+			backend: "herdr",
+			text: "ls -la",
+			keys: ["Enter"],
+		});
+		host.send("host.term.input.result", { ok: true }, { re: hostInputReq.id });
+		const appInputRes = await app.next((e) => e.re === inputId);
+		expect(appInputRes.t).toBe("host.term.input.result");
+		expect((appInputRes.d as any).ok).toBe(true);
+
+		host.close();
+		app.close();
+	});
 });

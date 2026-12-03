@@ -43,6 +43,8 @@ const HOST_FORWARD: Record<string, number> = {
 	"host.file_export": 2,
 	"host.files.list": 1,
 	"host.file.read": 1,
+	"host.term.snapshot": 1,
+	"host.term.input": 1,
 };
 
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */

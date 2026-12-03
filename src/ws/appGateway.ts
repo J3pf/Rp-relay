@@ -285,6 +285,8 @@ export class AppSession {
 			case "host.file_export":
 			case "host.files.list":
 			case "host.file.read":
+			case "host.term.snapshot":
+			case "host.term.input":
 				hosts.forward(this.conn, env);
 				return;
 		}

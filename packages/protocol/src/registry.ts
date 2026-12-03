@@ -60,6 +60,10 @@ import {
 	HostSpawn,
 	HostSpawned,
 	HostsUpdate,
+	HostTermInput,
+	HostTermInputResult,
+	HostTermSnapshot,
+	HostTermSnapshotResult,
 } from "./host.js";
 import { MeshComm, MeshSnapshot, MeshSubscribe, MeshUnsubscribe, MeshUpdate } from "./mesh.js";
 import { PushNotify } from "./push.js";
@@ -123,6 +127,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.file_export": HostFileExport,
 		"host.files.list": HostFilesList,
 		"host.file.read": HostFileRead,
+		"host.term.snapshot": HostTermSnapshot,
+		"host.term.input": HostTermInput,
 		"mesh.subscribe": MeshSubscribe,
 		"mesh.unsubscribe": MeshUnsubscribe,
 	},
@@ -151,6 +157,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.file_export.result": HostFileExportResult,
 		"host.files.list.result": HostFilesListResult,
 		"host.file.read.result": HostFileReadResult,
+		"host.term.snapshot.result": HostTermSnapshotResult,
+		"host.term.input.result": HostTermInputResult,
 		"mesh.snapshot": MeshSnapshot,
 		"mesh.update": MeshUpdate,
 		"mesh.comm": MeshComm,
@@ -166,6 +174,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.file_export.result": HostFileExportResult,
 		"host.files.list.result": HostFilesListResult,
 		"host.file.read.result": HostFileReadResult,
+		"host.term.snapshot.result": HostTermSnapshotResult,
+		"host.term.input.result": HostTermInputResult,
 		"host.quotas": HostQuotas,
 		ack: Ack,
 		error: ErrorBody,
@@ -181,6 +191,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.file_export": HostFileExport,
 		"host.files.list": HostFilesList,
 		"host.file.read": HostFileRead,
+		"host.term.snapshot": HostTermSnapshot,
+		"host.term.input": HostTermInput,
 		error: ErrorBody,
 	},
 };

@@ -190,6 +190,40 @@ export const HostFileReadResult = Type.Object({
 });
 export type HostFileReadResult = Static<typeof HostFileReadResult>;
 
+const TermBackend = Type.Union([Type.Literal("herdr"), Type.Literal("rex"), Type.Literal("tmux")]);
+
+export const HostTermSnapshot = Type.Object({
+	machineId: Id,
+	paneId: Type.String({ minLength: 1, maxLength: 128 }),
+	backend: Type.Optional(TermBackend),
+	lines: Type.Optional(Type.Integer({ minimum: 10, maximum: 500 })),
+});
+export type HostTermSnapshot = Static<typeof HostTermSnapshot>;
+
+export const HostTermSnapshotResult = Type.Object({
+	paneId: Type.String(),
+	content: Type.String(),
+	ok: Type.Boolean(),
+	truncated: Type.Optional(Type.Boolean()),
+	error: Type.Optional(Type.String()),
+});
+export type HostTermSnapshotResult = Static<typeof HostTermSnapshotResult>;
+
+export const HostTermInput = Type.Object({
+	machineId: Id,
+	paneId: Type.String({ minLength: 1, maxLength: 128 }),
+	backend: Type.Optional(TermBackend),
+	text: Type.Optional(Type.String({ maxLength: 2048 })),
+	keys: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 32 }), { maxItems: 16 })),
+});
+export type HostTermInput = Static<typeof HostTermInput>;
+
+export const HostTermInputResult = Type.Object({
+	ok: Type.Boolean(),
+	error: Type.Optional(Type.String()),
+});
+export type HostTermInputResult = Static<typeof HostTermInputResult>;
+
 export const HostSummary = Type.Object({
 	machineId: Id,
 	hostname: Type.String(),
