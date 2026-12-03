@@ -1,6 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { PubKey } from "./e2e.js";
 import { Answer, Id, NotifyCategoryMap, Nullable, UserMessageBody } from "./common.js";
+import { PubKey } from "./e2e.js";
 import { CommView } from "./mesh.js";
 
 export const PairDeviceReq = Type.Object({

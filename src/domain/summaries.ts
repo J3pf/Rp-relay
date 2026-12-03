@@ -1,4 +1,3 @@
-import { CAP_ENC } from "@j3pf/rp-protocol";
 import type {
 	AgentSummary,
 	ArchivedAgentSummary,
@@ -9,6 +8,7 @@ import type {
 	Prompt,
 	PromptOpen,
 } from "@j3pf/rp-protocol";
+import { CAP_ENC } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
 import type { AgentRow, MachineRow, PromptRow } from "../db/repos/index.js";
 import { agentDisplayName, basename, disambiguateAgentNames } from "./agentNames.js";

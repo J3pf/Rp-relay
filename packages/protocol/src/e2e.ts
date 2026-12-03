@@ -169,7 +169,11 @@ export async function deriveContentKey(identity: Identity, peerPubkey: string): 
 export async function sealText(key: CryptoKey, keyId: string, plain: string, aad: Uint8Array): Promise<Sealed> {
 	const nonce = crypto.getRandomValues(new Uint8Array(12));
 	const ciphertext = new Uint8Array(
-		await crypto.subtle.encrypt({ name: "AES-GCM", iv: bs(nonce), additionalData: bs(aad) }, key, encoder.encode(plain)),
+		await crypto.subtle.encrypt(
+			{ name: "AES-GCM", iv: bs(nonce), additionalData: bs(aad) },
+			key,
+			encoder.encode(plain),
+		),
 	);
 	return { s: 1, k: keyId, n: b64urlEncode(nonce), c: b64urlEncode(ciphertext) };
 }

@@ -1,5 +1,5 @@
 import type { Logger } from "pino";
-import { parseConfig, type Config } from "./config.js";
+import { type Config, parseConfig } from "./config.js";
 import { Relay } from "./relay.js";
 import { createLogger } from "./util/log.js";
 

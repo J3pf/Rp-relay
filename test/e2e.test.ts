@@ -8,11 +8,11 @@ import {
 	importIdentity,
 	isSealed,
 	keyIdOf,
-	openText,
-	sealJson,
 	openJson,
-	sealText,
+	openText,
 	sealedAad,
+	sealJson,
+	sealText,
 } from "@j3pf/rp-protocol";
 import { describe, expect, it } from "vitest";
 

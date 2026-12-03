@@ -263,32 +263,32 @@ export class Relay {
 		first.unref();
 		this.timers.push(first);
 		if (config.profile !== "single-host") {
-		if (config.backup.enabled) {
-			this.every(config.backup.intervalMinutes * MINUTE, async () => {
-				await this.backupAsync();
-			});
-		}
-		const wd = watchdogIntervalMs();
-		if (wd) {
-			this.every(wd, () => {
-				stmt(this.db, "SELECT 1").get(); // si la DB no responde, no se notifica y systemd reinicia
-				sdNotify("WATCHDOG=1");
-			});
-		}
-		if (config.tls && !isFileTls(config.tls) && this.acme) {
-			this.every(12 * HOUR, async () => {
-				const f = join(config.dataDir, "acme", "fullchain.pem");
-				if (!existsSync(f) || !needsRenewal(readFileSync(f))) return;
-				const m = await ensureAcmeCert(config, this.acme!, log, true);
-				this.setSecureContext({ key: m.key, cert: m.cert });
-				log.info("certificado ACME renovado");
-			});
-		} else if (config.tls && isFileTls(config.tls)) {
-			const t = config.tls;
-			this.every(12 * HOUR, () => {
-				const m = loadFileTls(t);
-				this.setSecureContext({ key: m.key, cert: m.cert });
-			});
+			if (config.backup.enabled) {
+				this.every(config.backup.intervalMinutes * MINUTE, async () => {
+					await this.backupAsync();
+				});
+			}
+			const wd = watchdogIntervalMs();
+			if (wd) {
+				this.every(wd, () => {
+					stmt(this.db, "SELECT 1").get(); // si la DB no responde, no se notifica y systemd reinicia
+					sdNotify("WATCHDOG=1");
+				});
+			}
+			if (config.tls && !isFileTls(config.tls) && this.acme) {
+				this.every(12 * HOUR, async () => {
+					const f = join(config.dataDir, "acme", "fullchain.pem");
+					if (!existsSync(f) || !needsRenewal(readFileSync(f))) return;
+					const m = await ensureAcmeCert(config, this.acme!, log, true);
+					this.setSecureContext({ key: m.key, cert: m.cert });
+					log.info("certificado ACME renovado");
+				});
+			} else if (config.tls && isFileTls(config.tls)) {
+				const t = config.tls;
+				this.every(12 * HOUR, () => {
+					const m = loadFileTls(t);
+					this.setSecureContext({ key: m.key, cert: m.cert });
+				});
 			}
 		}
 	}

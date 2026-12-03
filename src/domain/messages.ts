@@ -1,9 +1,8 @@
+import type { SealedText } from "@j3pf/rp-protocol";
 import { type Attachment, envelope, type UserMessageAck } from "@j3pf/rp-protocol";
 import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
 import { RelayError } from "../util/errors.js";
-
-import type { SealedText } from "@j3pf/rp-protocol";
 
 export interface SendUserMessage {
 	agentId: string;

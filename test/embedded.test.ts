@@ -84,7 +84,10 @@ describe("relay embebido (perfil single-host)", () => {
 			})
 		).json()) as { deviceToken: string };
 
-		const { code: machineCode } = handle.relay.ctx.pairing.createCode("machine", null, { name: "PC", context: "personal" });
+		const { code: machineCode } = handle.relay.ctx.pairing.createCode("machine", null, {
+			name: "PC",
+			context: "personal",
+		});
 		const machineRes = await fetch(`${handle.baseUrl}/v1/pair/machine`, {
 			method: "POST",
 			headers: { "content-type": "application/json" },
