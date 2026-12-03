@@ -101,13 +101,26 @@ function buildPreviewSessionCookie(token: string, req: FastifyRequest): string {
 	return `${PREVIEW_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900${isHttps ? "; Secure" : ""}`;
 }
 
+async function readRawRequestBody(req: FastifyRequest): Promise<{ ok: true; body?: Buffer } | { ok: false }> {
+	if (req.raw.readableEnded) return { ok: true };
+	const chunks: Buffer[] = [];
+	let total = 0;
+	for await (const chunk of req.raw) {
+		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+		total += buf.length;
+		if (total > MAX_REQ_BODY_BYTES) return { ok: false };
+		chunks.push(buf);
+	}
+	return chunks.length > 0 ? { ok: true, body: Buffer.concat(chunks, total) } : { ok: true };
+}
+
 async function proxyPreviewRequest(
 	req: FastifyRequest,
 	reply: FastifyReply,
 	c: () => Ctx,
 	token: string,
 	targetPath: string,
-	opts: { setCookie: boolean; rewriteLocations: boolean },
+	opts: { setCookie: boolean; rewriteLocations: boolean; bodyOverride?: unknown },
 ) {
 	const method = req.method.toUpperCase();
 	if (!ALLOWED_HTTP_METHODS.has(method)) {
@@ -126,7 +139,7 @@ async function proxyPreviewRequest(
 		return reply.code(400).type("text/plain; charset=utf-8").send("Invalid preview path");
 	}
 
-	const encoded = encodeRequestBody(req.body);
+	const encoded = encodeRequestBody(opts.bodyOverride !== undefined ? opts.bodyOverride : req.body);
 	if (!encoded.ok) {
 		return reply.code(413).type("text/plain; charset=utf-8").send("Request body too large");
 	}
@@ -200,6 +213,7 @@ export async function tryHandlePreviewFallback(
 	if (!token) return false;
 
 	const method = req.method.toUpperCase();
+	let bodyOverride: Buffer | undefined;
 	if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
 		const fetchSite = String(req.headers["sec-fetch-site"] ?? "").toLowerCase();
 		if (fetchSite === "cross-site") {
@@ -211,9 +225,22 @@ export async function tryHandlePreviewFallback(
 				.send("Cross-site preview request blocked");
 			return true;
 		}
+		if (req.body === undefined) {
+			const rawRead = await readRawRequestBody(req);
+			if (!rawRead.ok) {
+				await reply
+					.code(413)
+					.header("X-Robots-Tag", "noindex, nofollow")
+					.header("Cache-Control", "no-store")
+					.type("text/plain; charset=utf-8")
+					.send("Request body too large");
+				return true;
+			}
+			bodyOverride = rawRead.body;
+		}
 	}
 
-	await proxyPreviewRequest(req, reply, c, token, rawUrl, { setCookie: false, rewriteLocations: false });
+	await proxyPreviewRequest(req, reply, c, token, rawUrl, { setCookie: false, rewriteLocations: false, bodyOverride });
 	return true;
 }
 

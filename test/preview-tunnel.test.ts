@@ -304,6 +304,22 @@ describe("remote localhost dev-server preview tunnel", () => {
 		});
 		expect(csrfRes.status).toBe(403);
 
+		// 3b. Same-origin form-encoded POST through cookie fallback preserves body
+		const formPromise = fetch(`${t.http}/api/form`, {
+			method: "POST",
+			headers: { cookie: `__rp_preview=${token}`, "content-type": "application/x-www-form-urlencoded" },
+			body: "foo=bar&baz=1",
+		});
+		const formReq = await host.next("host.tunnel.http.req");
+		expect((formReq.d as any).path).toBe("/api/form");
+		expect(Buffer.from((formReq.d as any).bodyBase64 ?? "", "base64").toString("utf8")).toBe("foo=bar&baz=1");
+		host.send(
+			"host.tunnel.http.res",
+			{ status: 200, headers: { "content-type": "text/plain" }, bodyBase64: Buffer.from("ok").toString("base64") },
+			{ re: formReq.id },
+		);
+		expect((await formPromise).status).toBe(200);
+
 		// 4. Reserved relay prefixes (/v1/...) are NEVER intercepted by preview fallback
 		const reservedRes = await fetch(`${t.http}/v1/does-not-exist`, {
 			headers: { cookie: `__rp_preview=${token}` },
