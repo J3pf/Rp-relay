@@ -4,6 +4,8 @@ import {
 	ErrorCode,
 	envelope,
 	errorEnvelope,
+	type HostTunnelHttpChunk,
+	type HostTunnelHttpRes,
 	type MachineQuota,
 } from "@j3pf/rp-protocol";
 import { ulid } from "ulid";
@@ -12,8 +14,23 @@ import { MINUTE } from "../util/time.js";
 import type { AppConn, HostConn } from "../ws/conn.js";
 
 const INITIAL_PROMPT_TTL_MS = MINUTE;
+const MAX_TUNNEL_STREAMS = 16;
+const MAX_TUNNEL_STREAM_BYTES = 10 * 1024 * 1024;
+const TUNNEL_STREAM_TIMEOUT_MS = 30_000;
 
 type HostRequestResult = { ok: true; d: any } | { ok: false; code: string; message: string };
+
+interface PendingTunnelStream {
+	machineId: string;
+	hostConn: HostConn;
+	status: number;
+	headers: Record<string, string>;
+	chunks: Buffer[];
+	totalBytes: number;
+	expectedSeq: number;
+	timer: NodeJS.Timeout;
+	resolve: (result: HostRequestResult) => void;
+}
 
 interface PendingReq {
 	conn?: AppConn;
@@ -51,6 +68,7 @@ const HOST_FORWARD: Record<string, number> = {
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */
 export class HostService {
 	private pending = new Map<string, PendingReq>();
+	private tunnelStreams = new Map<string, PendingTunnelStream>();
 	/** `machineId\0spawnId` → texto inicial a entregar al primer `agent.hello` con ese spawnId */
 	private held = new Map<string, HeldPrompt>();
 	/** hello de un agente con spawnId visto antes de que el host confirmara `host.spawned` */
@@ -69,7 +87,10 @@ export class HostService {
 		repos.machines.setQuotas(conn.machineId, Array.isArray(hello.quotas) ? hello.quotas : null);
 		repos.machines.touch(conn.machineId, Date.now());
 		const prev = hub.registerHost(conn);
-		if (prev) this.cancelPending((p) => p.hostConn === prev, "el host fue reemplazado");
+		if (prev) {
+			this.cancelPending((p) => p.hostConn === prev, "el host fue reemplazado");
+			this.cancelTunnelStreams((s) => s.hostConn === prev, "el host fue reemplazado");
+		}
 		publisher.host(conn.machineId);
 		publisher.machine(conn.machineId);
 	}
@@ -86,6 +107,7 @@ export class HostService {
 		const { hub, publisher, repos } = this.c();
 		if (!hub.unregisterHost(conn)) return;
 		this.cancelPending((p) => p.machineId === conn.machineId, "el host se desconectó");
+		this.cancelTunnelStreams((s) => s.hostConn === conn, "el host se desconectó");
 		if (!repos.db.open) return;
 		publisher.host(conn.machineId);
 		publisher.machine(conn.machineId);
@@ -199,6 +221,58 @@ export class HostService {
 		});
 	}
 
+	onHostTunnelChunk(conn: HostConn, chunk: HostTunnelHttpChunk): void {
+		const streamKey = `${conn.machineId}\0${chunk.streamId}`;
+		const stream = this.tunnelStreams.get(streamKey);
+		if (!stream || stream.hostConn !== conn) return;
+		if (chunk.seq !== stream.expectedSeq) {
+			clearTimeout(stream.timer);
+			this.tunnelStreams.delete(streamKey);
+			stream.resolve({ ok: false, code: ErrorCode.Internal, message: "orden de chunks de preview inválido" });
+			return;
+		}
+		const buf = chunk.dataBase64 ? Buffer.from(chunk.dataBase64, "base64") : Buffer.alloc(0);
+		if (stream.totalBytes + buf.length > MAX_TUNNEL_STREAM_BYTES) {
+			clearTimeout(stream.timer);
+			this.tunnelStreams.delete(streamKey);
+			stream.resolve({
+				ok: true,
+				d: {
+					status: 413,
+					headers: { "content-type": "text/plain; charset=utf-8" },
+					error: "Preview response exceeds 10 MiB tunnel limit",
+				},
+			});
+			return;
+		}
+		if (buf.length > 0) {
+			stream.chunks.push(buf);
+			stream.totalBytes += buf.length;
+		}
+		stream.expectedSeq += 1;
+		if (chunk.done) {
+			clearTimeout(stream.timer);
+			this.tunnelStreams.delete(streamKey);
+			stream.resolve({
+				ok: true,
+				d: {
+					status: stream.status,
+					headers: stream.headers,
+					bodyBuffer: stream.chunks.length > 0 ? Buffer.concat(stream.chunks, stream.totalBytes) : Buffer.alloc(0),
+				},
+			});
+		}
+	}
+
+	private cancelTunnelStreams(pred: (s: PendingTunnelStream) => boolean, msg: string): void {
+		for (const [k, s] of this.tunnelStreams) {
+			if (!pred(s)) continue;
+			clearTimeout(s.timer);
+			this.tunnelStreams.delete(k);
+			s.resolve({ ok: false, code: ErrorCode.HostOffline, message: msg });
+		}
+	}
+
 	// ---- host → app ----
 	onHostReply(conn: HostConn, env: Envelope): void {
 		if (!env.re) return;
@@ -213,6 +287,34 @@ export class HostService {
 					ok: false,
 					code: typeof error?.code === "string" ? error.code : ErrorCode.Internal,
 					message: typeof error?.message === "string" ? error.message : "error interno",
+				});
+			} else if (
+				env.t === "host.tunnel.http.res" &&
+				typeof (env.d as HostTunnelHttpRes | undefined)?.streamId === "string"
+			) {
+				const payload = env.d as HostTunnelHttpRes;
+				const streamKey = `${conn.machineId}\0${payload.streamId}`;
+				if (this.tunnelStreams.size >= MAX_TUNNEL_STREAMS || this.tunnelStreams.has(streamKey)) {
+					p.resolve({ ok: false, code: ErrorCode.Internal, message: "demasiados streams de preview activos" });
+					return;
+				}
+				const timer = setTimeout(() => {
+					const active = this.tunnelStreams.get(streamKey);
+					if (!active) return;
+					this.tunnelStreams.delete(streamKey);
+					active.resolve({ ok: false, code: "timeout", message: "timeout recibiendo stream del host" });
+				}, TUNNEL_STREAM_TIMEOUT_MS);
+				timer.unref();
+				this.tunnelStreams.set(streamKey, {
+					machineId: conn.machineId,
+					hostConn: conn,
+					status: payload.status,
+					headers: payload.headers ?? {},
+					chunks: [],
+					totalBytes: 0,
+					expectedSeq: 0,
+					timer,
+					resolve: p.resolve,
 				});
 			} else p.resolve({ ok: true, d: env.d });
 			return;

@@ -252,9 +252,18 @@ export const HostTunnelHttpRes = Type.Object({
 	status: Type.Integer({ minimum: 100, maximum: 599 }),
 	headers: Type.Record(Type.String(), Type.String()),
 	bodyBase64: Type.Optional(Type.String({ maxLength: 900_000 })),
+	streamId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 	error: Type.Optional(Type.String()),
 });
 export type HostTunnelHttpRes = Static<typeof HostTunnelHttpRes>;
+
+export const HostTunnelHttpChunk = Type.Object({
+	streamId: Type.String({ minLength: 1, maxLength: 64 }),
+	seq: Type.Integer({ minimum: 0, maximum: 1000 }),
+	dataBase64: Type.String({ maxLength: 800_000 }),
+	done: Type.Boolean(),
+});
+export type HostTunnelHttpChunk = Static<typeof HostTunnelHttpChunk>;
 
 export const HostSummary = Type.Object({
 	machineId: Id,

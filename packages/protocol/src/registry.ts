@@ -66,6 +66,7 @@ import {
 	HostTermInputResult,
 	HostTermSnapshot,
 	HostTermSnapshotResult,
+	HostTunnelHttpChunk,
 	HostTunnelHttpReq,
 	HostTunnelHttpRes,
 } from "./host.js";
@@ -183,6 +184,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.term.snapshot.result": HostTermSnapshotResult,
 		"host.term.input.result": HostTermInputResult,
 		"host.tunnel.http.res": HostTunnelHttpRes,
+		"host.tunnel.http.chunk": HostTunnelHttpChunk,
 		"host.quotas": HostQuotas,
 		ack: Ack,
 		error: ErrorBody,

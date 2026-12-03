@@ -1,4 +1,11 @@
-import { CloseCode, type Envelope, ErrorCode, errorEnvelope, type MachineQuota } from "@j3pf/rp-protocol";
+import {
+	CloseCode,
+	type Envelope,
+	ErrorCode,
+	errorEnvelope,
+	type HostTunnelHttpChunk,
+	type MachineQuota,
+} from "@j3pf/rp-protocol";
 import type { WebSocket } from "ws";
 import type { Ctx } from "../context.js";
 import type { MachineRow } from "../db/repos/index.js";
@@ -54,6 +61,10 @@ export function handleHostSocket(c: () => Ctx, socket: WebSocket, machine: Machi
 		}
 		if (env.t === "host.quotas") {
 			hosts.onHostQuotas(conn, env.d as { quotas: MachineQuota[] });
+			return;
+		}
+		if (env.t === "host.tunnel.http.chunk") {
+			hosts.onHostTunnelChunk(conn, env.d as HostTunnelHttpChunk);
 			return;
 		}
 		hosts.onHostReply(conn, env);

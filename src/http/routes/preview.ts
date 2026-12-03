@@ -5,6 +5,9 @@ import type { TypeBoxFastifyInstance } from "../server.js";
 
 const MAX_REQ_BODY_BYTES = 512 * 1024;
 const ALLOWED_HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
+const PREVIEW_COOKIE_NAME = "__rp_preview";
+const PREVIEW_COOKIE_RE = /(?:^|;\s*)__rp_preview=([0-9a-f]{64})(?:;|$)/;
+const RESERVED_RELAY_PREFIXES = ["/v1", "/admin", "/ws", "/preview", "/healthz"];
 
 const STRIP_REQ_HEADERS = new Set([
 	"host",
@@ -64,6 +67,156 @@ function sanitizeRequestHeaders(headers: FastifyRequest["headers"]): Record<stri
 	return out;
 }
 
+function encodeRequestBody(body: unknown): { ok: true; bodyBase64?: string } | { ok: false } {
+	if (body === undefined || body === null) return { ok: true };
+	let buf: Buffer;
+	if (Buffer.isBuffer(body)) {
+		buf = body;
+	} else if (typeof body === "string") {
+		buf = Buffer.from(body, "utf8");
+	} else {
+		buf = Buffer.from(JSON.stringify(body), "utf8");
+	}
+	if (buf.length > MAX_REQ_BODY_BYTES) return { ok: false };
+	return buf.length > 0 ? { ok: true, bodyBase64: buf.toString("base64") } : { ok: true };
+}
+
+function isReservedRelayPath(urlPath: string): boolean {
+	const clean = urlPath.split("?")[0] ?? "/";
+	for (const prefix of RESERVED_RELAY_PREFIXES) {
+		if (clean === prefix || clean.startsWith(`${prefix}/`)) return true;
+	}
+	return false;
+}
+
+function extractPreviewCookie(cookieHeader: string | string[] | undefined): string | null {
+	if (!cookieHeader) return null;
+	const raw = Array.isArray(cookieHeader) ? cookieHeader.join("; ") : cookieHeader;
+	const match = PREVIEW_COOKIE_RE.exec(raw);
+	return match?.[1] ?? null;
+}
+
+function buildPreviewSessionCookie(token: string, req: FastifyRequest): string {
+	const isHttps = req.protocol === "https";
+	return `${PREVIEW_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900${isHttps ? "; Secure" : ""}`;
+}
+
+async function proxyPreviewRequest(
+	req: FastifyRequest,
+	reply: FastifyReply,
+	c: () => Ctx,
+	token: string,
+	targetPath: string,
+	opts: { setCookie: boolean; rewriteLocations: boolean },
+) {
+	const method = req.method.toUpperCase();
+	if (!ALLOWED_HTTP_METHODS.has(method)) {
+		return reply.code(405).type("text/plain; charset=utf-8").send("Method Not Allowed");
+	}
+	const check = c().preview.validate(token);
+	if (!check.ok) {
+		return reply
+			.code(check.status)
+			.header("X-Robots-Tag", "noindex, nofollow")
+			.header("Cache-Control", "no-store")
+			.type("text/plain; charset=utf-8")
+			.send(check.message);
+	}
+	if (!targetPath.startsWith("/") || targetPath.startsWith("//") || targetPath.length > 4096) {
+		return reply.code(400).type("text/plain; charset=utf-8").send("Invalid preview path");
+	}
+
+	const encoded = encodeRequestBody(req.body);
+	if (!encoded.ok) {
+		return reply.code(413).type("text/plain; charset=utf-8").send("Request body too large");
+	}
+
+	const res = await c().hosts.request(check.session.machineId, "host.tunnel.http.req", {
+		port: check.session.port,
+		method,
+		path: targetPath,
+		headers: sanitizeRequestHeaders(req.headers),
+		...(encoded.bodyBase64 ? { bodyBase64: encoded.bodyBase64 } : {}),
+	});
+
+	reply
+		.header("X-Robots-Tag", "noindex, nofollow")
+		.header("Cache-Control", "no-store")
+		.header("Referrer-Policy", "no-referrer");
+
+	if (!res.ok) {
+		const status = res.code === "host_offline" ? 502 : res.code === "timeout" ? 504 : 502;
+		return reply.code(status).type("text/plain; charset=utf-8").send(res.message);
+	}
+
+	const payload = res.d as HostTunnelHttpRes & { bodyBuffer?: Buffer };
+	if (payload.error && !payload.bodyBase64 && !payload.bodyBuffer) {
+		return reply
+			.code(payload.status || 502)
+			.type("text/plain; charset=utf-8")
+			.send(payload.error);
+	}
+
+	for (const [rawKey, rawVal] of Object.entries(payload.headers ?? {})) {
+		const key = rawKey.toLowerCase();
+		if (STRIP_RES_HEADERS.has(key)) continue;
+		if (key === "location") {
+			if (rawVal.startsWith("//")) continue;
+			if (opts.rewriteLocations && rawVal.startsWith("/")) {
+				reply.header("location", `/preview/${token}${rawVal}`);
+				continue;
+			}
+		}
+		reply.header(key, rawVal);
+	}
+
+	// Re-assert relay security headers last so proxied responses can never overwrite them.
+	reply
+		.header("X-Robots-Tag", "noindex, nofollow")
+		.header("Cache-Control", "no-store")
+		.header("Referrer-Policy", "no-referrer");
+	if (opts.setCookie) {
+		reply.header("Set-Cookie", buildPreviewSessionCookie(token, req));
+	}
+
+	const bodyBuf =
+		payload.bodyBuffer ?? (payload.bodyBase64 ? Buffer.from(payload.bodyBase64, "base64") : Buffer.alloc(0));
+	return reply.code(payload.status || 200).send(bodyBuf);
+}
+
+/**
+ * Serves SPA root-relative assets and API calls (`/assets/...`, `/src/...`, `/_next/...`)
+ * when no relay route matches and the browser carries a valid HttpOnly `__rp_preview` cookie.
+ * Returns `true` if handled, or `false` so the caller can emit standard relay 404.
+ */
+export async function tryHandlePreviewFallback(
+	req: FastifyRequest,
+	reply: FastifyReply,
+	c: () => Ctx,
+): Promise<boolean> {
+	const rawUrl = req.raw.url ?? req.url;
+	if (!rawUrl || isReservedRelayPath(rawUrl)) return false;
+	const token = extractPreviewCookie(req.headers.cookie);
+	if (!token) return false;
+
+	const method = req.method.toUpperCase();
+	if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+		const fetchSite = String(req.headers["sec-fetch-site"] ?? "").toLowerCase();
+		if (fetchSite === "cross-site") {
+			await reply
+				.code(403)
+				.header("X-Robots-Tag", "noindex, nofollow")
+				.header("Cache-Control", "no-store")
+				.type("text/plain; charset=utf-8")
+				.send("Cross-site preview request blocked");
+			return true;
+		}
+	}
+
+	await proxyPreviewRequest(req, reply, c, token, rawUrl, { setCookie: false, rewriteLocations: false });
+	return true;
+}
+
 export function registerPreview(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 	app.register(async (scope) => {
 		scope.removeAllContentTypeParsers();
@@ -72,82 +225,12 @@ export function registerPreview(app: TypeBoxFastifyInstance, c: () => Ctx): void
 		});
 
 		const handler = async (req: FastifyRequest<{ Params: { token: string } }>, reply: FastifyReply) => {
-			const method = req.method.toUpperCase();
-			if (!ALLOWED_HTTP_METHODS.has(method)) {
-				return reply.code(405).type("text/plain; charset=utf-8").send("Method Not Allowed");
-			}
 			const token = req.params.token;
-			const check = c().preview.validate(token);
-			if (!check.ok) {
-				return reply
-					.code(check.status)
-					.header("X-Robots-Tag", "noindex, nofollow")
-					.header("Cache-Control", "no-store")
-					.type("text/plain; charset=utf-8")
-					.send(check.message);
-			}
-
 			const targetPath = extractTargetPath(req.raw.url ?? req.url, token);
-			if (!targetPath || targetPath.length > 4096) {
+			if (!targetPath) {
 				return reply.code(400).type("text/plain; charset=utf-8").send("Invalid preview path");
 			}
-
-			let bodyBase64: string | undefined;
-			if (req.body !== undefined && req.body !== null) {
-				const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(String(req.body), "utf8");
-				if (buf.length > MAX_REQ_BODY_BYTES) {
-					return reply.code(413).type("text/plain; charset=utf-8").send("Request body too large");
-				}
-				if (buf.length > 0) bodyBase64 = buf.toString("base64");
-			}
-
-			const res = await c().hosts.request(check.session.machineId, "host.tunnel.http.req", {
-				port: check.session.port,
-				method,
-				path: targetPath,
-				headers: sanitizeRequestHeaders(req.headers),
-				...(bodyBase64 ? { bodyBase64 } : {}),
-			});
-
-			reply
-				.header("X-Robots-Tag", "noindex, nofollow")
-				.header("Cache-Control", "no-store")
-				.header("Referrer-Policy", "no-referrer");
-
-			if (!res.ok) {
-				const status = res.code === "host_offline" ? 502 : res.code === "timeout" ? 504 : 502;
-				return reply.code(status).type("text/plain; charset=utf-8").send(res.message);
-			}
-
-			const payload = res.d as HostTunnelHttpRes;
-			if (payload.error && !payload.bodyBase64) {
-				return reply
-					.code(payload.status || 502)
-					.type("text/plain; charset=utf-8")
-					.send(payload.error);
-			}
-
-			for (const [rawKey, rawVal] of Object.entries(payload.headers ?? {})) {
-				const key = rawKey.toLowerCase();
-				if (STRIP_RES_HEADERS.has(key)) continue;
-				if (key === "location") {
-					if (rawVal.startsWith("//")) continue;
-					if (rawVal.startsWith("/")) {
-						reply.header("location", `/preview/${token}${rawVal}`);
-						continue;
-					}
-				}
-				reply.header(key, rawVal);
-			}
-
-			// Re-assert relay security headers last so proxied responses can never overwrite them.
-			reply
-				.header("X-Robots-Tag", "noindex, nofollow")
-				.header("Cache-Control", "no-store")
-				.header("Referrer-Policy", "no-referrer");
-
-			const bodyBuf = payload.bodyBase64 ? Buffer.from(payload.bodyBase64, "base64") : Buffer.alloc(0);
-			return reply.code(payload.status || 200).send(bodyBuf);
+			return proxyPreviewRequest(req, reply, c, token, targetPath, { setCookie: true, rewriteLocations: true });
 		};
 
 		scope.all("/preview/:token", handler);

@@ -113,7 +113,9 @@ describe("remote localhost dev-server preview tunnel", () => {
 		expect(httpRes.headers.get("x-robots-tag")).toBe("noindex, nofollow");
 		expect(httpRes.headers.get("cache-control")).toBe("no-store");
 		expect(httpRes.headers.get("referrer-policy")).toBe("no-referrer");
-		expect(httpRes.headers.get("set-cookie")).toBeNull();
+		const setCookieHeader = httpRes.headers.get("set-cookie") ?? "";
+		expect(setCookieHeader).toContain(`__rp_preview=${token}`);
+		expect(setCookieHeader).not.toContain("evil");
 		expect(await httpRes.text()).toBe("redirecting");
 
 		// Closing port dynamically invalidates tunnel access
@@ -231,5 +233,86 @@ describe("remote localhost dev-server preview tunnel", () => {
 			await publicRelay.stop();
 			cleanup(publicRelay);
 		}
+	});
+
+	it("reassembles chunked >512 KiB responses and proxies SPA root-relative assets via HttpOnly preview cookie with CSRF guard", async () => {
+		const dev = await pairDevice(t);
+		const m = await pairMachine(t);
+		const { client: app } = await connectApp(t, dev);
+		const host = await connectHost(m);
+		await app.next("hosts.update");
+		const { client: agent, agentId } = await connectAgent(t, m, "spa-s1");
+		agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
+		await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
+
+		const openId = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });
+		const openRes = await app.next((e) => e.re === openId);
+		const token = (openRes.d as { path: string }).path.split("/")[2]!;
+
+		// 1. Initial visit to /preview/:token/ sets HttpOnly __rp_preview cookie
+		const idxPromise = fetch(`${t.http}/preview/${token}/`);
+		const idxReq = await host.next("host.tunnel.http.req");
+		host.send(
+			"host.tunnel.http.res",
+			{
+				status: 200,
+				headers: { "content-type": "text/html" },
+				bodyBase64: Buffer.from("<script src='/src/main.tsx'></script>").toString("base64"),
+			},
+			{ re: idxReq.id },
+		);
+		const idxRes = await idxPromise;
+		expect(idxRes.status).toBe(200);
+		const setCookie = idxRes.headers.get("set-cookie") ?? "";
+		expect(setCookie).toContain(`__rp_preview=${token}`);
+		expect(setCookie).toContain("HttpOnly");
+		expect(setCookie).toContain("SameSite=Lax");
+
+		// 2. SPA root-relative asset (/src/main.tsx) succeeds via __rp_preview cookie + chunked 1.2 MiB response
+		const bigBody = Buffer.alloc(1200 * 1024, 0x61); // 1.2 MiB of 'a'
+		const assetPromise = fetch(`${t.http}/src/main.tsx`, {
+			headers: { cookie: `__rp_preview=${token}` },
+		});
+		const assetReq = await host.next("host.tunnel.http.req");
+		expect((assetReq.d as any).path).toBe("/src/main.tsx");
+		expect((assetReq.d as any).headers.cookie).toBeUndefined();
+		host.send(
+			"host.tunnel.http.res",
+			{ status: 200, headers: { "content-type": "application/javascript" }, streamId: "st-big-1" },
+			{ re: assetReq.id },
+		);
+		const chunkSize = 512 * 1024;
+		for (let seq = 0, off = 0; off < bigBody.length; seq++, off += chunkSize) {
+			const end = Math.min(off + chunkSize, bigBody.length);
+			host.send("host.tunnel.http.chunk", {
+				streamId: "st-big-1",
+				seq,
+				dataBase64: bigBody.subarray(off, end).toString("base64"),
+				done: end >= bigBody.length,
+			});
+		}
+		const assetRes = await assetPromise;
+		expect(assetRes.status).toBe(200);
+		expect(assetRes.headers.get("content-type")).toContain("application/javascript");
+		expect((await assetRes.arrayBuffer()).byteLength).toBe(bigBody.length);
+
+		// 3. Cross-site state-changing fallback request is blocked with 403
+		const csrfRes = await fetch(`${t.http}/api/mutate`, {
+			method: "POST",
+			headers: { cookie: `__rp_preview=${token}`, "sec-fetch-site": "cross-site", "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(csrfRes.status).toBe(403);
+
+		// 4. Reserved relay prefixes (/v1/...) are NEVER intercepted by preview fallback
+		const reservedRes = await fetch(`${t.http}/v1/does-not-exist`, {
+			headers: { cookie: `__rp_preview=${token}` },
+		});
+		expect(reservedRes.status).toBe(404);
+		expect(await reservedRes.json()).toEqual({ error: { code: "not_found", message: "ruta no encontrada" } });
+
+		host.close();
+		agent.close();
+		app.close();
 	});
 });
