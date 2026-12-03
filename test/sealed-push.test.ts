@@ -153,6 +153,8 @@ it("un prompt sellado sin cuerpo para este dispositivo no cae al cuerpo en claro
 	expect(body.redacted).toBe(true);
 	expect(body.message).toBeNull();
 	expect(body.options).toEqual([]);
-	expect(typeof body.title).toBe("string");
+	// el título redactado es la etiqueta del agente, no la cadena vacía del fallback: distinguirlas es el punto
+	expect(body.title).toBe(agent.hello.session.name);
+	expect(body.title).not.toBe("");
 	expect(JSON.stringify(body)).not.toContain("cuerpo-sellado-0123456789");
 });
