@@ -63,6 +63,7 @@ const HOST_FORWARD: Record<string, number> = {
 	"host.term.snapshot": 1,
 	"host.term.input": 1,
 	"host.tunnel.http.req": 2,
+	"host.worktree.remove": 1,
 };
 
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */

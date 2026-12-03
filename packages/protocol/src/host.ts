@@ -268,6 +268,22 @@ export const HostTunnelHttpChunk = Type.Object({
 });
 export type HostTunnelHttpChunk = Static<typeof HostTunnelHttpChunk>;
 
+export const HostWorktreeRemove = Type.Object({
+	machineId: Id,
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	force: Type.Optional(Type.Boolean()),
+});
+export type HostWorktreeRemove = Static<typeof HostWorktreeRemove>;
+
+export const HostWorktreeRemoveResult = Type.Object({
+	ok: Type.Boolean(),
+	path: Type.String(),
+	branch: Type.Optional(Type.String()),
+	dirty: Type.Optional(Type.Boolean()),
+	error: Type.Optional(Type.String()),
+});
+export type HostWorktreeRemoveResult = Static<typeof HostWorktreeRemoveResult>;
+
 export const HostSummary = Type.Object({
 	machineId: Id,
 	hostname: Type.String(),

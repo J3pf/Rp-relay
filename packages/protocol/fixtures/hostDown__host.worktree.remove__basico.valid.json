@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "t": "host.worktree.remove",
+  "id": "01JA0000000000000000000123",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "path": "/home/user/projects/.rp-worktrees/webapp-feat-demo",
+    "force": false
+  }
+}
