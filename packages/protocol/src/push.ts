@@ -24,7 +24,7 @@ export const PushPromptBody = Type.Object({
 	category: PromptCategory,
 	/** Texto en claro (v1) o sellado para el dispositivo (v2, PROTOCOLO-V2 §10). */
 	title: SealedText,
-	message: OptNullable(SealedText),
+	message: OptNullable(Type.Union([Type.String({ maxLength: 500 }), Sealed])),
 	options: Type.Array(Type.Object({ id: Type.String(), label: SealedText })),
 	allowFreeText: Type.Boolean(),
 	danger: Type.Optional(Danger),

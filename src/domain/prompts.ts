@@ -34,7 +34,21 @@ export class PromptService {
 		const row = repos.prompts.get(p.promptId)!;
 		this.c().log.info({ promptId: p.promptId, agentId, category: p.category, danger: p.danger }, "prompt abierto");
 		mesh.invalidate();
-		hub.broadcastApps(envelope("prompt.opened", summaries.prompt(row)), { mode: "foreground" });
+		const opened = summaries.prompt(row) as unknown as Record<string, unknown>;
+		// `push[]` lleva los cuerpos sellados por dispositivo: son de la máquina, nunca de otra app.
+		delete opened.push;
+		const carried = carriesSealedContent(opened);
+		hub.broadcastApps(envelope("prompt.opened", opened), {
+			mode: "foreground",
+			...(carried ? { filter: (c: AppConn) => c.enc1 === true } : {}),
+		});
+		if (carried) {
+			// Un par sin `enc1` no puede abrir el contenido: recibe la forma sin contenido, no datos cifrados.
+			hub.broadcastApps(envelope("prompt.opened", withoutSealedContent(opened)), {
+				mode: "foreground",
+				filter: (c: AppConn) => c.enc1 !== true,
+			});
+		}
 		dispatcher.promptOpened(row);
 		publisher.agent(agentId);
 		const a = repos.agents.get(agentId);
@@ -201,4 +215,20 @@ export class PromptService {
 			if (prev) this.afterClose(prev, "local", null, null);
 		}
 	}
+}
+
+function isSealedValue(value: unknown): boolean {
+	return typeof value === "object" && value !== null && (value as { s?: unknown }).s === 1;
+}
+
+/** ¿El prompt lleva contenido sellado (título, mensaje o etiqueta de opción)? */
+function carriesSealedContent(p: Record<string, unknown>): boolean {
+	if (isSealedValue(p.title) || isSealedValue(p.message)) return true;
+	const options = p.options;
+	return Array.isArray(options) && options.some((o) => isSealedValue((o as { label?: unknown }).label));
+}
+
+/** Variante sin contenido para pares sin `enc1` (PROTOCOLO-V2 §6): se conserva la identidad, no el texto. */
+function withoutSealedContent(p: Record<string, unknown>): Record<string, unknown> {
+	return { ...p, title: p.agentLabel ?? "", message: null, options: [], redacted: true };
 }

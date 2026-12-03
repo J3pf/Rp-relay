@@ -337,3 +337,37 @@ describe("prompts: primera respuesta gana", () => {
 		c.close();
 	});
 });
+
+it("sólo entrega contenido sellado a los pares que anunciaron enc1, y nunca el mapa push[]", async () => {
+	const dev = await pairDevice(t, "Dos apps");
+	const machine = await pairMachine(t, "pc-prompts-enc1");
+	const agent = await connectAgent(t, machine, "sess-prompts-enc1");
+	const updated = await connectApp(t, dev, "foreground", ["enc1"]);
+	const legacy = await connectApp(t, dev, "foreground");
+
+	const sealedTitle = { s: 1, k: "AbCdEfGhIjKlMnOpQrStUv", n: "0123456789-_abcd", c: "titulo-sellado-0123456789" };
+	const deviceBody = { s: 1, k: "AbCdEfGhIjKlMnOpQrStUv", n: "0123456789-_abcd", c: "cuerpo-sellado-0123456789" };
+	const promptId = promptBody(agent.agentId).promptId;
+	agent.client.send("prompt.open", {
+		...promptBody(agent.agentId),
+		promptId,
+		title: sealedTitle,
+		push: [{ deviceId: dev.deviceId, body: deviceBody }],
+	});
+
+	const opened = await updated.client.next("prompt.opened");
+	const openedForUpdated = opened.d as Record<string, unknown>;
+	expect(openedForUpdated.title).toEqual(sealedTitle);
+	expect(openedForUpdated.push).toBeUndefined();
+
+	const plain = await legacy.client.next("prompt.opened");
+	const openedForLegacy = plain.d as Record<string, unknown>;
+	expect(openedForLegacy.title).not.toEqual(sealedTitle);
+	expect(openedForLegacy.message).toBeNull();
+	expect(openedForLegacy.options).toEqual([]);
+	expect(openedForLegacy.redacted).toBe(true);
+	expect(openedForLegacy.push).toBeUndefined();
+	// los cuerpos sellados de otros dispositivos no viajan a ninguna app
+	expect(JSON.stringify(openedForUpdated)).not.toContain("cuerpo-sellado");
+	expect(JSON.stringify(openedForLegacy)).not.toContain("cuerpo-sellado");
+});

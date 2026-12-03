@@ -446,7 +446,8 @@ export class PushDispatcher {
 		const pushId = ulid();
 		// PROTOCOLO-V2 §10: la máquina puede sellar el cuerpo para un dispositivo concreto; si no lo hizo,
 		// el sobre v1 ajustado por motivos de tamaño (`preFitted`) sigue siendo el camino.
-		const sealed = kind === "prompt" ? this.sealedPromptBody(ref, d.id) : null;
+		// La redacción manda: un dispositivo que pidió contenido redactado no recibe el cuerpo sellado completo.
+		const sealed = preFitted.redacted === true || kind !== "prompt" ? null : this.sealedPromptBody(ref, d.id);
 		const full: Record<string, unknown> = sealed ? { pushId, enc: sealed } : { ...preFitted, pushId };
 		const res: PushResult = { deviceId: d.id, direct: "off", fcm: "off", apns: "off" };
 		const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;

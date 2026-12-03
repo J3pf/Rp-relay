@@ -68,15 +68,22 @@ respondida.
 Aditivo: las uniones aceptan la cadena en claro (v1) y el objeto sellado. Un cliente que no anuncia `enc1`
 sigue recibiendo y enviando texto en claro.
 
+**Implementado en 0.10.0** — estos son los únicos campos que el esquema acepta hoy como `string | sealed`:
+
 | Mensaje | Campos |
 |---|---|
-| `user.message` (app → agent) | `text` |
 | `prompt.open` | `title`, `message`, `options[].label` |
-| `prompt.answer` / `app.prompt_answer` | texto libre (`text`) |
-| `agent.event` (streaming) | `text`, `preview`, `detail` |
-| `prompt.settled` | `preview` |
-| `agent.snapshot[].lastPreview` | `preview` |
-| `mesh.conversation` / `mesh.*` | `text` de cada mensaje de comunicación |
+| push del prompt (cuerpo por dispositivo) | el objeto sellado completo (`push[]`) |
+
+**Pendiente, no implementado en 0.10.0** — el esquema todavía los fuerza a cadena en claro y un peer que
+los envíe sellados ve su frame rechazado:
+
+- `user.message.text`
+- `prompt.answer` / `app.prompt_answer` (texto libre)
+- `agent.event`: `text`, `preview`, `detail`
+- `prompt.settled.preview`
+- `agent.snapshot[].lastPreview`
+- `mesh.conversation` y el resto de `mesh.*`: `text` de cada mensaje
 
 Metadatos que **siguen** en claro por necesidad de enrutado (y se declaran en §8): ids, tipos, `kind`,
 `category`, `danger`, `agentId`, `machineId`, estados, marcas de tiempo, tamaños y `sha256` del ciphertext.
@@ -173,19 +180,25 @@ prompt.open  ──┬─►  push[deviceA] = seal(K(machine,deviceA), PushPromp
 
 ### Previews y resúmenes
 
-Igual que el push: `lastMessagePreview`, `prompt.settled.preview` y los textos del mesh pasan a `SealedText`
-y los sella quien tiene el texto (la máquina o el agente). El relay deja de calcular previews; la lista de
-agentes sigue mostrándolas porque la app las abre. Sin pérdida visible.
+Objetivo del contrato, **no implementado en 0.10.0**: `lastMessagePreview`, `prompt.settled.preview` y los
+textos del mesh pasan a `SealedText` y los sella quien tiene el texto (la máquina o el agente). Hoy el relay
+sigue calculando `lastMessagePreview` (`src/domain/agents.ts`), sigue truncando el texto de las
+comunicaciones en el `lastPreview` del mesh (`src/domain/mesh/topology.ts`) y sigue persistiendo el payload
+completo de cada evento (`src/db/repos/events.ts`). Cerrar esos caminos es trabajo pendiente y así se
+documenta en el release.
 
 ## 11. Compatibilidad
 
-- `v` del sobre sigue en `1`; `PROTOCOL_VERSION` sube a `2` y `MIN_PROTOCOL_VERSION` se queda en `1`,
-  así que un cliente v1 sigue conectando (regla de PROTOCOLO.md §3.3: versión actual y anterior).
+- `v` del sobre sigue en `1` (`WIRE_VERSION`); `PROTOCOL_VERSION` sube a `2` y `MIN_PROTOCOL_VERSION` se
+  queda en `1`. La diferencia entre v1 y v2 no viaja en cada frame: se negocia en `hello` mediante la
+  capacidad `enc1`, así que un cliente v1 sigue conectando (regla de PROTOCOLO.md §3.3).
 - Todos los campos nuevos son opcionales y aditivos.
 - Un cliente `enc1` que habla con un extremo sin `enc1` degrada a claro, y lo dice en la UI.
 - El relay **nunca** descifra ni valida contenido sellado: lo trata como cadena opaca para almacenar, paginar
-  y reenviar. Sus funciones que hoy leen texto (historial, summaries, mesh redactado, búsqueda) pasan a
-  operar sobre la forma sellada sin interpretarla; el mesh en modo redactado sigue ocultando textos.
+  y reenviar.
+- El contenido sellado sólo se entrega a conexiones que anunciaron `enc1`; a las demás se les manda la forma
+  sin contenido (`redacted: true`), nunca datos cifrados que no pueden abrir. La redacción configurada gana
+  siempre sobre el contenido sellado.
 
 ## 12. Pendiente de decidir en implementación (no bloquea el contrato)
 

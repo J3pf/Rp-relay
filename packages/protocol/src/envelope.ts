@@ -1,6 +1,6 @@
 import { type Static, Type } from "@sinclair/typebox";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
-import { type ErrorCodeValue, MAX_FRAME_BYTES, PROTOCOL_VERSION } from "./constants.js";
+import { type ErrorCodeValue, MAX_FRAME_BYTES, WIRE_VERSION } from "./constants.js";
 
 /** Sobre común a todos los mensajes (PROTOCOLO §2). */
 export const Envelope = Type.Object({
@@ -66,7 +66,7 @@ export function newMessageId(now = Date.now()): string {
 }
 
 export function envelope<D>(t: string, d?: D, extra: Partial<Pick<Envelope, "id" | "re">> = {}): Envelope<D> {
-	const env: Envelope<D> = { v: PROTOCOL_VERSION, t, ts: Date.now(), ...extra };
+	const env: Envelope<D> = { v: WIRE_VERSION, t, ts: Date.now(), ...extra };
 	if (d !== undefined) env.d = d;
 	return env;
 }

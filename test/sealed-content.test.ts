@@ -32,7 +32,8 @@ async function setup(session: string) {
 	const dev = await pairDevice(t, `Móvil ${session}`);
 	const machine = await pairMachine(t, `pc-${session}`);
 	const agent = await connectAgent(t, machine, session);
-	const app = await connectApp(t, dev);
+	// el par que recibe contenido sellado tiene que haber anunciado `enc1` (PROTOCOLO-V2 §11)
+	const app = await connectApp(t, dev, "foreground", ["enc1"]);
 	return { dev, machine, agent, app };
 }
 

@@ -87,6 +87,8 @@ export const AppHello = Type.Object({
 	deviceId: Id,
 	app: Type.Object({ version: Type.String() }),
 	subscriptions: Type.Optional(Type.Literal("all")),
+	/** Capacidades del cliente (PROTOCOLO-V2 §6): `enc1` habilita contenido sellado. */
+	caps: Type.Optional(Caps),
 });
 export const AppState = Type.Object({ screenOn: Type.Boolean() });
 export type AppState = Static<typeof AppState>;

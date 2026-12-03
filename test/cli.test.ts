@@ -149,6 +149,7 @@ describe("CLI sin el relay en marcha", () => {
 		expect(devJson.uri).toBe(`rp://pair?u=${encodeURIComponent(`http://127.0.0.1:${port}`)}&c=${devJson.code}`);
 		expect(devJson.code).toMatch(/^[0-9A-Z]{8}$/);
 		expect(typeof devJson.expiresAt).toBe("string");
+		expect(Object.keys(devJson).sort()).toEqual(["code", "expiresAt", "relayUrl", "uri"]);
 		expect(dev.out).not.toMatch(/[▀▄█]/);
 		expect(dev.out).not.toContain("Código:");
 
@@ -157,6 +158,8 @@ describe("CLI sin el relay en marcha", () => {
 		const machJson = JSON.parse(mach.out);
 		expect(machJson.code).toMatch(/^[0-9A-Z]{8}$/);
 		expect(machJson.relayUrl).toBe(`http://127.0.0.1:${port}`);
+		expect(Object.keys(machJson).sort()).toEqual(["code", "expiresAt", "relayUrl", "uri"]);
+		expect(machJson.uri).toBe(`rp://pair?u=${encodeURIComponent(`http://127.0.0.1:${port}`)}&c=${machJson.code}`);
 		expect(mach.out).not.toContain("/rp pair");
 	});
 

@@ -107,3 +107,27 @@ describe("push sellado por dispositivo (PROTOCOLO-V2 §10)", () => {
 		appB.client.close();
 	});
 });
+
+it("un agente redactado nunca recibe el cuerpo sellado: la redacción manda", async () => {
+	const dev = await directDevice("Móvil redactado");
+	const machine = await pairMachine(t, "pc-push-redactado");
+	const agent = await connectAgent(t, machine, "sess-push-redactado", { redacted: true });
+	const app = await connectApp(t, dev, "direct");
+
+	const promptId = newMessageId();
+	agent.client.send("prompt.open", {
+		...promptBody(agent.agentId),
+		promptId,
+		title: "Permitir bash: rm -rf build",
+		push: [{ deviceId: dev.deviceId, body: sealedBody }],
+	});
+
+	const notify = await app.client.next("push.notify");
+	const body = (notify.d as { body: Record<string, unknown> }).body;
+	// el cuerpo sellado completo tampoco es una vía para saltarse la redacción
+	expect(body.enc).toBeUndefined();
+	expect(body.redacted).toBe(true);
+	expect(body.message).toBeNull();
+	expect(JSON.stringify(body)).not.toContain("rm -rf build");
+	expect(JSON.stringify(body)).not.toContain("cuerpo-sellado");
+});

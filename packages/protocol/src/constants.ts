@@ -1,4 +1,9 @@
-/** Versión actual del protocolo y la mínima que el relay acepta (PROTOCOLO §3.3: actual y anterior). */
+/**
+ * Versión del sobre en el cable (PROTOCOLO §3.3). Se queda en `1`: un par v1 y un par v2 hablan el mismo
+ * sobre, y lo que distingue a v2 es la capacidad `enc1` que cada par anuncia en su `hello`.
+ */
+export const WIRE_VERSION = 1;
+/** Generación del protocolo (capacidades v2). No se estampa en el sobre; se negocia en `hello`. */
 export const PROTOCOL_VERSION = 2;
 export const MIN_PROTOCOL_VERSION = 1;
 

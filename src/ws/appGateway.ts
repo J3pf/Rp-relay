@@ -35,6 +35,7 @@ class WsAppConn extends WsConn implements AppConn {
 	readonly subs = new Set<string>();
 	ready = false;
 	screenOn = true;
+	enc1 = false;
 	constructor(
 		socket: WebSocket,
 		readonly deviceId: string,
@@ -129,6 +130,7 @@ export class AppSession {
 					this.conn.close(CloseCode.Unauthorized, "device mismatch");
 					return;
 				}
+				this.conn.enc1 = (d.caps ?? []).includes("enc1");
 				this.helloDone = true;
 				this.conn.ready = true;
 				this.lastTouch = 0;

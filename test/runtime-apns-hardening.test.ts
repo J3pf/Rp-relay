@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, uti
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { envelope, PROTOCOL_VERSION } from "@j3pf/rp-protocol";
+import { envelope, WIRE_VERSION } from "@j3pf/rp-protocol";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { backupsDir, parseConfig } from "../src/config.js";
 import {
@@ -531,7 +531,7 @@ describe("Periodic safety, shutdown, startup rollback & healthcheck (C-01, W-05,
 
 		vi.spyOn(t.relay.ctx.messages, "send").mockRejectedValueOnce(new Error("unexpected msg failure"));
 		session.handle({
-			v: PROTOCOL_VERSION,
+			v: WIRE_VERSION,
 			t: "user.message",
 			id: "m1",
 			ts: Date.now(),
@@ -540,7 +540,7 @@ describe("Periodic safety, shutdown, startup rollback & healthcheck (C-01, W-05,
 
 		vi.spyOn(t.relay.ctx.agents, "close").mockRejectedValueOnce(new Error("unexpected close failure"));
 		session.handle({
-			v: PROTOCOL_VERSION,
+			v: WIRE_VERSION,
 			t: "agent.close",
 			id: "cl1",
 			ts: Date.now(),

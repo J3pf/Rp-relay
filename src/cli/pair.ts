@@ -46,7 +46,12 @@ export async function pair(argv: string[]): Promise<void> {
 							expiresAt: new Date(expiresAt).toISOString(),
 							relayUrl: url,
 						}
-					: { code, expiresAt: new Date(expiresAt).toISOString(), relayUrl: url };
+					: {
+							code,
+							uri: `rp://pair?u=${encodeURIComponent(url)}&c=${code}`,
+							expiresAt: new Date(expiresAt).toISOString(),
+							relayUrl: url,
+						};
 			console.log(JSON.stringify(payload));
 			return;
 		}

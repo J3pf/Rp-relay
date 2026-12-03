@@ -26,7 +26,10 @@ describe("compatibilidad de protocolo", () => {
 		const hello = helloBody(m.machineId);
 		const c = await Client.connect(`${t.ws}/ws/agent`, m.machineToken);
 		c.raw(JSON.stringify({ v: 1, t: "agent.hello", ts: Date.now(), d: hello }));
-		expect((await c.next("agent.welcome")).t).toBe("agent.welcome");
+		const witness = await c.next("agent.welcome");
+		expect(witness.t).toBe("agent.welcome");
+		// El sobre en el cable se queda en v1: v2 es una capacidad negociada, no un número en cada frame.
+		expect(witness.v).toBe(1);
 
 		c.send("agent.snapshot", { epoch: hello.epoch, seq: 0, entries: [], truncated: false });
 		await c.never("error");
@@ -45,7 +48,9 @@ describe("compatibilidad de protocolo", () => {
 				d: { deviceId: d.deviceId, app: { version: "0.1.0" }, subscriptions: "all" },
 			}),
 		);
-		expect((await a.next("app.welcome")).t).toBe("app.welcome");
+		const welcome = await a.next("app.welcome");
+		expect(welcome.t).toBe("app.welcome");
+		expect(welcome.v).toBe(1);
 		a.close();
 	});
 });

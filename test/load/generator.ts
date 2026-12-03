@@ -1,4 +1,4 @@
-import { type Envelope, newMessageId, PROTOCOL_VERSION } from "@j3pf/rp-protocol";
+import { type Envelope, newMessageId, WIRE_VERSION } from "@j3pf/rp-protocol";
 import { WebSocket } from "ws";
 
 export interface LoadOptions {
@@ -69,7 +69,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		const agentId = `${ids.machineId}:load-${i}`;
 		const epoch = newMessageId();
 		const send = (t: string, d: unknown) =>
-			ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t, id: newMessageId(), ts: Date.now(), d }));
+			ws.send(JSON.stringify({ v: WIRE_VERSION, t, id: newMessageId(), ts: Date.now(), d }));
 		const welcomed = new Promise<void>((resolve) => ws.once("message", () => resolve()));
 		send("agent.hello", {
 			agentId,
@@ -119,7 +119,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		});
 		ws.send(
 			JSON.stringify({
-				v: PROTOCOL_VERSION,
+				v: WIRE_VERSION,
 				t: "app.hello",
 				id: newMessageId(),
 				d: { deviceId: ids.deviceId, app: { version: "load" } },
@@ -129,7 +129,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		for (const ag of agentSockets)
 			ws.send(
 				JSON.stringify({
-					v: PROTOCOL_VERSION,
+					v: WIRE_VERSION,
 					t: "agent.subscribe",
 					id: newMessageId(),
 					d: { agentId: ag.agentId, sinceSeq: null, epoch: null },
@@ -138,7 +138,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		if (o.mesh) {
 			ws.send(
 				JSON.stringify({
-					v: PROTOCOL_VERSION,
+					v: WIRE_VERSION,
 					t: "mesh.subscribe",
 					id: newMessageId(),
 					d: { machineId: null },
@@ -158,7 +158,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		});
 		slowWs.send(
 			JSON.stringify({
-				v: PROTOCOL_VERSION,
+				v: WIRE_VERSION,
 				t: "app.hello",
 				id: newMessageId(),
 				d: { deviceId: ids.deviceId, app: { version: "load-slow" } },
@@ -168,7 +168,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		for (const ag of agentSockets) {
 			slowWs.send(
 				JSON.stringify({
-					v: PROTOCOL_VERSION,
+					v: WIRE_VERSION,
 					t: "agent.subscribe",
 					id: newMessageId(),
 					d: { agentId: ag.agentId, sinceSeq: null, epoch: null },
@@ -178,7 +178,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 		if (o.mesh) {
 			slowWs.send(
 				JSON.stringify({
-					v: PROTOCOL_VERSION,
+					v: WIRE_VERSION,
 					t: "mesh.subscribe",
 					id: newMessageId(),
 					d: { machineId: null },
@@ -278,7 +278,7 @@ export async function runLoad(o: LoadOptions): Promise<LoadResult> {
 					} else {
 						e = { type: "message_delta", at: now, contentIndex: 0, kind: "text", delta: "z".repeat(20) };
 					}
-					ag.ws.send(JSON.stringify({ v: PROTOCOL_VERSION, t: "agent.event", d: { epoch: ag.epoch, seq: ag.seq, e } }));
+					ag.ws.send(JSON.stringify({ v: WIRE_VERSION, t: "agent.event", d: { epoch: ag.epoch, seq: ag.seq, e } }));
 					sent++;
 				}
 			}

@@ -7,9 +7,9 @@ import {
 	MIN_PROTOCOL_VERSION,
 	PING_INTERVAL_MS,
 	PONG_TIMEOUT_MS,
-	PROTOCOL_VERSION,
 	parseFrame,
 	validateMessage,
+	WIRE_VERSION,
 } from "@j3pf/rp-protocol";
 import type { Logger } from "pino";
 import { WebSocket } from "ws";
@@ -45,6 +45,8 @@ export interface AppConn extends Conn {
 	ready: boolean;
 	/** Estado de pantalla del dispositivo (por defecto `true` para clientes que no envían `app.state`). */
 	screenOn?: boolean;
+	/** El cliente anunció `enc1` en `app.hello`: es el único que puede abrir contenido sellado. */
+	enc1?: boolean;
 }
 
 export interface HostConn extends Conn {
@@ -178,11 +180,11 @@ export function validateGatewayEnvelope(opts: {
 }): GatewayEnvelopeCheck {
 	const { conn, env, channel, helloType, ready, log, logContext, logMessage, frameBytes } = opts;
 	if (conn.closed) return "closed";
-	if (env.v < MIN_PROTOCOL_VERSION || env.v > PROTOCOL_VERSION) {
+	if (env.v < MIN_PROTOCOL_VERSION || env.v > WIRE_VERSION) {
 		conn.send(
 			errorEnvelope(
 				ErrorCode.BadRequest,
-				`versión de protocolo ${env.v} no soportada (el relay habla v${PROTOCOL_VERSION})`,
+				`versión de protocolo ${env.v} no soportada (el relay habla v${WIRE_VERSION})`,
 				env.id,
 			),
 		);

@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Envelope, newMessageId, PROTOCOL_VERSION } from "@j3pf/rp-protocol";
+import { type Envelope, newMessageId, WIRE_VERSION } from "@j3pf/rp-protocol";
 import { WebSocket } from "ws";
 import { type Config, parseConfig } from "../src/config.js";
 import type { ApnsMessage, ApnsSender } from "../src/push/apns.js";
@@ -131,7 +131,7 @@ export class Client {
 	send(t: string, d?: unknown, extra: Partial<Envelope> = {}): string {
 		const id = extra.id ?? newMessageId();
 		this.socket.send(
-			JSON.stringify({ v: PROTOCOL_VERSION, t, id, ts: Date.now(), ...extra, ...(d === undefined ? {} : { d }) }),
+			JSON.stringify({ v: WIRE_VERSION, t, id, ts: Date.now(), ...extra, ...(d === undefined ? {} : { d }) }),
 		);
 		return id;
 	}
@@ -307,9 +307,19 @@ export async function connectAgent(
 	return a;
 }
 
-export async function connectApp(t: TestRelay, dev: Paired, mode: "foreground" | "direct" = "foreground") {
+export async function connectApp(
+	t: TestRelay,
+	dev: Paired,
+	mode: "foreground" | "direct" = "foreground",
+	caps?: string[],
+) {
 	const client = await Client.connect(`${t.ws}/ws/app?mode=${mode}`, dev.deviceToken);
-	client.send("app.hello", { deviceId: dev.deviceId, app: { version: "0.1.0" }, subscriptions: "all" });
+	client.send("app.hello", {
+		deviceId: dev.deviceId,
+		app: { version: "0.1.0" },
+		subscriptions: "all",
+		...(caps ? { caps } : {}),
+	});
 	const welcome = await client.next("app.welcome");
 	return { client, welcome };
 }
