@@ -66,8 +66,11 @@ import {
 	HostTermInputResult,
 	HostTermSnapshot,
 	HostTermSnapshotResult,
+	HostTunnelHttpChunk,
 	HostTunnelHttpReq,
 	HostTunnelHttpRes,
+	HostWorktreeRemove,
+	HostWorktreeRemoveResult,
 } from "./host.js";
 import { MeshComm, MeshSnapshot, MeshSubscribe, MeshUnsubscribe, MeshUpdate } from "./mesh.js";
 import { PushNotify } from "./push.js";
@@ -134,6 +137,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.term.snapshot": HostTermSnapshot,
 		"host.term.input": HostTermInput,
 		"host.preview.open": HostPreviewOpen,
+		"host.worktree.remove": HostWorktreeRemove,
 		"mesh.subscribe": MeshSubscribe,
 		"mesh.unsubscribe": MeshUnsubscribe,
 	},
@@ -165,6 +169,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.term.snapshot.result": HostTermSnapshotResult,
 		"host.term.input.result": HostTermInputResult,
 		"host.preview.opened": HostPreviewOpened,
+		"host.worktree.remove.result": HostWorktreeRemoveResult,
 		"mesh.snapshot": MeshSnapshot,
 		"mesh.update": MeshUpdate,
 		"mesh.comm": MeshComm,
@@ -183,6 +188,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.term.snapshot.result": HostTermSnapshotResult,
 		"host.term.input.result": HostTermInputResult,
 		"host.tunnel.http.res": HostTunnelHttpRes,
+		"host.tunnel.http.chunk": HostTunnelHttpChunk,
+		"host.worktree.remove.result": HostWorktreeRemoveResult,
 		"host.quotas": HostQuotas,
 		ack: Ack,
 		error: ErrorBody,
@@ -201,6 +208,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.term.snapshot": HostTermSnapshot,
 		"host.term.input": HostTermInput,
 		"host.tunnel.http.req": HostTunnelHttpReq,
+		"host.worktree.remove": HostWorktreeRemove,
 		error: ErrorBody,
 	},
 };

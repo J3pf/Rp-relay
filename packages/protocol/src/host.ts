@@ -197,6 +197,7 @@ export const HostTermSnapshot = Type.Object({
 	paneId: Type.String({ minLength: 1, maxLength: 128 }),
 	backend: Type.Optional(TermBackend),
 	lines: Type.Optional(Type.Integer({ minimum: 10, maximum: 500 })),
+	ifNoneMatch: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 });
 export type HostTermSnapshot = Static<typeof HostTermSnapshot>;
 
@@ -205,6 +206,8 @@ export const HostTermSnapshotResult = Type.Object({
 	content: Type.String(),
 	ok: Type.Boolean(),
 	truncated: Type.Optional(Type.Boolean()),
+	etag: Type.Optional(Type.String({ maxLength: 64 })),
+	unchanged: Type.Optional(Type.Boolean()),
 	error: Type.Optional(Type.String()),
 });
 export type HostTermSnapshotResult = Static<typeof HostTermSnapshotResult>;
@@ -252,9 +255,34 @@ export const HostTunnelHttpRes = Type.Object({
 	status: Type.Integer({ minimum: 100, maximum: 599 }),
 	headers: Type.Record(Type.String(), Type.String()),
 	bodyBase64: Type.Optional(Type.String({ maxLength: 900_000 })),
+	streamId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
 	error: Type.Optional(Type.String()),
 });
 export type HostTunnelHttpRes = Static<typeof HostTunnelHttpRes>;
+
+export const HostTunnelHttpChunk = Type.Object({
+	streamId: Type.String({ minLength: 1, maxLength: 64 }),
+	seq: Type.Integer({ minimum: 0, maximum: 1000 }),
+	dataBase64: Type.String({ maxLength: 800_000 }),
+	done: Type.Boolean(),
+});
+export type HostTunnelHttpChunk = Static<typeof HostTunnelHttpChunk>;
+
+export const HostWorktreeRemove = Type.Object({
+	machineId: Id,
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	force: Type.Optional(Type.Boolean()),
+});
+export type HostWorktreeRemove = Static<typeof HostWorktreeRemove>;
+
+export const HostWorktreeRemoveResult = Type.Object({
+	ok: Type.Boolean(),
+	path: Type.String(),
+	branch: Type.Optional(Type.String()),
+	dirty: Type.Optional(Type.Boolean()),
+	error: Type.Optional(Type.String()),
+});
+export type HostWorktreeRemoveResult = Static<typeof HostWorktreeRemoveResult>;
 
 export const HostSummary = Type.Object({
 	machineId: Id,

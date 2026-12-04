@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "t": "host.worktree.remove.result",
+  "id": "01JA0000000000000000000124",
+  "re": "01JA0000000000000000000122",
+  "ts": 1760342400000,
+  "d": {
+    "ok": true,
+    "path": "/home/user/projects/.rp-worktrees/webapp-feat-demo",
+    "branch": "feat/demo"
+  }
+}

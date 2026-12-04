@@ -25,7 +25,7 @@ import { registerDevices, registerMachines } from "./routes/devices.js";
 import { registerHealth } from "./routes/health.js";
 import { registerMesh } from "./routes/mesh.js";
 import { registerPair } from "./routes/pair.js";
-import { registerPreview } from "./routes/preview.js";
+import { registerPreview, tryHandlePreviewFallback } from "./routes/preview.js";
 
 export interface BuildHttpOptions {
 	config: Config;
@@ -104,9 +104,10 @@ export async function buildHttp(o: BuildHttpOptions): Promise<TypeBoxFastifyInst
 		log.error({ err: e.message }, "error no controlado en HTTP");
 		return reply.code(500).send({ error: { code: "internal", message: "error interno" } });
 	});
-	app.setNotFoundHandler((_req, reply) =>
-		reply.code(404).send({ error: { code: "not_found", message: "ruta no encontrada" } }),
-	);
+	app.setNotFoundHandler(async (req, reply) => {
+		if (await tryHandlePreviewFallback(req, reply, c)) return;
+		return reply.code(404).send({ error: { code: "not_found", message: "ruta no encontrada" } });
+	});
 
 	const auth = makeHttpAuth(c);
 	registerHealth(app, c);
