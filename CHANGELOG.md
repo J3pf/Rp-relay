@@ -7,6 +7,41 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-04
+
+Esta versión empaqueta trabajo de la línea de control remoto (`feat/remote-control-suite`
+y `feat/remote-control-polish`) que ya estaba en `main` y que **no fue escrito por quien
+prepara este release**. No se le atribuye trabajo propio nuevo: el protocolo v2 (`enc1`)
+ya se publicó en 0.10.0 y aquí sólo viaja como base.
+
+### Añadido (línea de control remoto, trabajo ajeno a este release)
+- **RPCs de host** (aditivos; `packages/protocol/src/host.ts`, `packages/protocol/src/registry.ts`):
+  `host.files.list`, `host.file.read` (`maxBytes` acotado a 128 KiB por petición),
+  `host.term.snapshot`, `host.term.input` y `host.worktree.remove`. El relay los enruta;
+  los ejecuta el host emparejado.
+- **`worktree` opcional en `host.spawn`**: el host puede crear el worktree al lanzar el agente.
+- **Revalidación de terminal**: `host.term.snapshot` acepta `ifNoneMatch` y responde `etag`/`unchanged`,
+  de modo que el cliente no recibe el contenido otra vez si nada cambió.
+- **Túnel de preview a un dev-server local autenticado** (`src/domain/preview.ts`,
+  `src/http/routes/preview.ts`): `host.tunnel.http.req`, `host.tunnel.http.res` y
+  `host.tunnel.http.chunk`, con streaming por WebSocket en trozos y tope de 10 MiB por respuesta.
+- **Fixtures de contrato** de todos los métodos nuevos en `packages/protocol/fixtures/`.
+
+### Corregido (misma línea, trabajo ajeno a este release)
+- Las cabeceras del dev-server en el túnel ya no pueden sobrescribir las cabeceras de seguridad del relay.
+- Con `publicUrl` de loopback el túnel emite una URL relativa, y las cookies del túnel se recortan.
+- Las peticiones de fallback con cookie y cuerpo no JSON leen el cuerpo en crudo.
+
+### Compatibilidad
+- Aditivo sobre 0.10.0: sin campos ni métodos eliminados. El sobre sigue en `v: 1`
+  (`WIRE_VERSION`) y `enc1` sigue siendo una capacidad anunciada, no un número de frame.
+
+### Límites de esta verificación
+- Verificado: `npm run check` (lint + typecheck + test) en clon frío de `09a1a28`,
+  55 archivos y 647 tests en verde, más la instalación del tarball con `--version`.
+- **No verificado aquí**: el túnel de preview contra un dev-server real, ni el consumo de
+  los RPC nuevos desde app o plugin. Este release no cambia el relay de producción.
+
 ## [0.10.0] - 2026-12-03
 
 ### Añadido
