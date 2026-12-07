@@ -1,71 +1,81 @@
 # AGENTS.md — Rp-relay
 
-Central HTTP/WebSocket relay server and push dispatcher for RemotePi. Bridges mobile clients with desktop coding agents running via Pi.
+Self-hostable HTTP/WebSocket relay server and push dispatcher for RemotePi (`@j3pf/rp-relay`, v0.11.0). Connects mobile clients (`Rp-app`, Android & iOS) with desktop coding agents and `rp-host` daemons (`Rp-plugin`), either as a standalone relay or embedded in `single-host` Direct Mode.
 
 ## Tech Stack & Architecture
 
 - **Runtime**: Node.js >= 22, TypeScript (`tsc -b`), ESM.
-- **Framework & Libraries**: Fastify, `@sinclair/typebox`, `@fastify/type-provider-typebox`, `ws` (WebSockets in `noServer` mode), `better-sqlite3`.
-- **Formatting & Linting**: Biome (`npx biome check .`).
-- **Testing**: Vitest (`vitest run`).
-- **Core Domain**:
-  - `src/domain/`: Machines, Agents, Prompts, Messages, History, Hosts, Summaries, Publisher, and `mesh/` topology/comms.
-  - `src/push/`: Direct WebSocket push outbox, FCM HTTP v1 sender, APNs HTTP/2 sender, AES-256-GCM encryption, and notification preferences.
-  - `src/http/`: REST routes for pairing, machines, agents, long-poll transport, attachments, mesh, admin, and health checks.
-  - `src/ws/`: Real-time WebSocket hubs for client-relay (`/ws/app`), agent-relay (`/ws/agent`), and host-relay (`/ws/host`) communication.
-  - `src/db/` & `migrations/`: SQLite connection/migration runner (`src/db/index.ts`, `src/db/migrate.ts`, `src/db/repos/`) and append-only SQL migrations (`migrations/0001_init.sql`..`0006_apns_push.sql`).
-  - `src/blobs/`, `src/backup/`, `src/tls/`: Attachment store & GC, SQLite `VACUUM INTO` backups/restore, and integrated TLS/ACME.
-  - `packages/protocol/`: Canonical TypeBox protocol definitions (`@j3pf/rp-protocol`) and test fixtures (`packages/protocol/fixtures/`).
+- **Framework & Libraries**: Fastify, `@sinclair/typebox`, `@fastify/type-provider-typebox`, `ws` (`noServer` mode), `better-sqlite3`.
+- **Formatting & Linting**: Biome (`npm run lint`).
+- **Testing**: Vitest (`npm test`).
+
+| Area | Path | Responsibility |
+|---|---|---|
+| Core domain | `src/domain/` | `agents.ts`, `agentNames.ts`, `entities.ts`, `history.ts` (tail-first pagination), `hosts.ts`, `messages.ts`, `peerResolution.ts` (mesh peer matching), `preview.ts` (localhost preview tokens), `prompts.ts` (`enc1` `sealedFor` filtering), `publisher.ts`, `summaries.ts`, and `mesh/` (`service.ts`, `topology.ts`) |
+| Embedded mode | `src/embedded.ts` | `startEmbedded()` with `profile: "single-host"` for Direct Mode (skips admin token/routes, scheduled backups, systemd watchdog, and ACME renewal) |
+| HTTP API | `src/http/` | Fastify server (`server.ts`) and routes: `pair.ts`, `devices.ts` (devices & machines), `agents.ts`, `agentTransport.ts` (long-poll), `mesh.ts`, `preview.ts` (`/preview/:token`, `/preview/:token/*`, SPA cookie fallback), `admin.ts`, `health.ts` |
+| WebSockets | `src/ws/` | Real-time hubs for `/ws/app` (`foreground` & `direct`), `/ws/agent`, and `/ws/host`, plus HTTP long-poll fallback (`longpoll.ts`) |
+| Push dispatcher | `src/push/` | Direct WS outbox (`dispatcher.ts`), FCM HTTP v1 (`fcm.ts`), APNs HTTP/2 (`apns.ts`), AES-256-GCM transport encryption (`crypto.ts`), per-device `enc1` sealed push bodies, and notification prefs (`prefs.ts`) |
+| Blobs | `src/blobs/` | Disk store & GC (`store.ts`) and routes (`routes.ts`): device/machine uploads, `agent_media` machine-scoped raster image uploads (`X-Rp-Blob-Scope: agent_media` + `X-Rp-Agent-Id`), and per-device `blob_device_grants` |
+| Persistence | `src/db/` & `migrations/` | SQLite runner (`src/db/index.ts`, `src/db/migrate.ts`, `src/db/repos/`) and 10 append-only SQL migrations (`0001_init.sql`..`0010_pubkeys.sql`) |
+| Ops & CLI | `src/backup/`, `src/tls/`, `src/cli/` | SQLite `VACUUM INTO` backup/restore, integrated TLS/ACME, and CLI (`init`, `serve`, `pair [--json]`, `qr`, `machines`, `devices`, `push test`, `backup`, `restore`, `migrate`, `doctor`, `version`) |
+| Protocol | `packages/protocol/` | Canonical TypeBox schemas (`@j3pf/rp-protocol`), `src/e2e.ts` (Protocol v2 `enc1` ECDH P-256 / HKDF-SHA256 / AES-256-GCM), and contract fixtures (`fixtures/`) |
+
+### SQLite Migrations (`migrations/`)
+
+Append-only schema history (never edit applied migrations):
+
+1. `0001_init.sql` — Core tables (`meta`, `devices`, `machines`, `agents`, `events`, `prompts`, `blobs`, `push_outbox`, pairing)
+2. `0002_machine_quotas.sql` — Per-machine AI quota snapshots
+3. `0003_comms.sql` — Inter-agent communications (`comms`) for Agent Mesh
+4. `0004_perf_indexes.sql` — Core query performance indexes
+5. `0005_agent_archive.sql` — Agent archiving (`archived_at`)
+6. `0006_apns_push.sql` — APNs device token and environment columns
+7. `0007_mesh_events_idx.sql` — Partial index for `todo_update` / `subagent_update` mesh queries
+8. `0008_perf_indexes.sql` — Partial indexes for acked `push_outbox` purge and unresolved `comms`
+9. `0009_blob_device_grants.sql` — Per-device read grants (`blob_device_grants`) for `host.file_export`
+10. `0010_pubkeys.sql` — P-256 public key directory columns on `machines` and `devices` (`enc1`)
 
 ## Sibling Repositories & Cross-Repo Contracts
 
-`Rp-relay` is the canonical owner of the wire protocol (`docs/PROTOCOLO.md` and `packages/protocol/fixtures/`). When working across the RemotePi system:
+`Rp-relay` is the canonical owner of the wire protocol: `docs/PROTOCOLO.md` (v1 baseline), `docs/PROTOCOLO-V2.md` (additive `enc1` E2E & Direct Mode amendment), `packages/protocol/src/e2e.ts`, and `packages/protocol/fixtures/`.
 
-- **Mobile Client ([`J3pf/Rp-app`](https://github.com/J3pf/Rp-app), sibling `../Rp-app`)**: Android & iOS Compose Multiplatform app. After changing schemas or fixtures in `packages/protocol/`, sync and verify in `Rp-app` using `./scripts/sync-fixtures.sh [../Rp-relay]` and its `:protocol:test` suite.
-- **Host Daemon & Pi Extension ([`J3pf/Rp-plugin`](https://github.com/J3pf/Rp-plugin), sibling `../Rp-plugin`)**: Mirrors the v1 contract in `src/shared/protocol.ts` and checks parity against `docs/PROTOCOLO.md` and fixtures (`npm run fixtures` / `test/contract.test.ts`).
-- **Distribution**: Packages are published via GitHub Releases tarballs and `ghcr.io/j3pf/rp-relay` containers (not public npm).
+- **Mobile Client ([`J3pf/Rp-app`](https://github.com/J3pf/Rp-app), sibling `../Rp-app`)**: Android & iOS Compose Multiplatform app. After changing schemas or fixtures in `packages/protocol/`, sync and verify in `Rp-app` with `./scripts/sync-fixtures.sh [../Rp-relay]` and `:protocol:test`.
+- **Host Daemon & Pi Extension ([`J3pf/Rp-plugin`](https://github.com/J3pf/Rp-plugin), sibling `../Rp-plugin`)**: Mirrors the contract in `src/shared/protocol.ts` and validates parity against `docs/PROTOCOLO.md`, `docs/PROTOCOLO-V2.md`, and fixtures (`npm run fixtures` / `test/contract.test.ts`).
+- **Distribution**: Distributed via GitHub Releases tarballs and `ghcr.io/j3pf/rp-relay` container images (not published on npm).
 
 ## Commands
 
 ```bash
-# Install dependencies
-npm install
-
-# Run full quality check (lint, typecheck, tests)
-npm run check
-
-# Run tests only
-npm test
-
-# Run linter & formatter check
-npm run lint
-
-# Auto-fix formatting and lint issues
-npm run format
-
-# Run TypeScript typecheck
-npm run typecheck
-
-# Build project
-npm run build
-
-# Start development server
-npm run dev
+npm install         # Install dependencies
+npm run check       # Full quality gate: lint + typecheck + build + tests
+npm test            # Build and run Vitest suite
+npm run lint        # Biome lint & format check
+npm run format      # Auto-fix Biome formatting/lint issues
+npm run typecheck   # TypeScript typecheck (including tests)
+npm run build       # Compile workspaces (tsc -b)
+npm run dev         # Start local relay via tsx
 ```
 
 ## Boundaries & Non-Obvious Conventions
 
 1. **Protocol Adherence**:
-   - All inbound payloads (HTTP and WebSocket) must be strictly validated before entering domain repositories.
-   - Any modification to message shapes must be accompanied by updated fixtures in `packages/protocol/fixtures/`.
-2. **Host RPC Ruting**:
-   - Host RPC commands (`host.git_diff`, `host.git_discard`, etc.) must route strictly between the authenticated active mobile session and the paired host machine. Never broadcast host actions to unmatched sessions.
+   - All inbound HTTP and WebSocket payloads must be validated with TypeBox schemas before entering domain repositories.
+   - Any wire-shape change must remain additive on `v: 1` (`WIRE_VERSION`) and ship with updated fixtures in `packages/protocol/fixtures/`.
+2. **Host RPC Routing**:
+   - App-to-host RPCs (`host.list_dirs`, `host.herdr_layout`, `host.spawn` [with optional `worktree` spec], `host.kill`, `host.git_diff`, `host.git_discard`, `host.file_export`, `host.files.list`, `host.file.read`, `host.term.snapshot`, `host.term.input`, `host.worktree.remove`) must route strictly between the requesting authenticated mobile session and the paired host machine. Never broadcast host actions to unmatched sessions.
+   - Relay-initiated host RPCs cover `host.herdr_close` and preview HTTP tunneling (`host.tunnel.http.req` → `host.tunnel.http.res` + streamed `host.tunnel.http.chunk`).
+   - `host.preview.open` is handled in `PreviewService` (`src/domain/preview.ts`), issuing short-lived tokens bound strictly to an online, unredacted agent's active `devPorts`.
+   - `host.file_export.result` must validate the stored blob (`uploaded_by`, `size`, `sha256`, expiry) before inserting a `blob_device_grants` row for the requesting device.
 3. **Database & Secrets**:
-   - SQLite migrations are append-only. Never alter existing migration files destructively.
-   - Never commit `.env` or local database files (`relay.db*`).
-4. **Resilience & Push**:
-   - Push dispatch operates both via direct WebSocket connection to active clients and optionally via FCM when tokens are present. Notifications must be idempotently deduplicated using `promptId`.
+   - SQLite migrations in `migrations/` are append-only. Never destructively alter existing migration files.
+   - Never commit `.env` files, APNs `.p8` / FCM service-account credentials, or local database files (`relay.db*`).
+4. **Resilience, Privacy & Push**:
+   - Push dispatch fans out across Direct WebSocket outbox (`push_outbox`), FCM HTTP v1 (`src/push/fcm.ts`), and APNs HTTP/2 (`src/push/apns.ts`) with per-device AES-256-GCM transport encryption (`crypto.ts`).
+   - When `enc1` sealed content is present, `prompt.opened` delivers sealed text only to `enc1` connections of the declared `sealedFor` device, and push delivery forwards each device's pre-sealed body (`prompt.open.push[]`) or falls back to an opaque no-content shape.
+   - Redaction (`redacted === 1`) always takes precedence over sealed content on summaries, prompts, push channels, preview tunnels, and `agent_media` uploads.
+   - Notifications deduplicate/collapse via `promptId` (and per-ref collapse keys/IDs).
 
 ## Verification Before Turn End
 
-Always run `npm run check` (which executes `npm run lint && npm run typecheck && npm test`) and confirm exit code 0 before concluding work.
+Always run `npm run check` (`npm run lint && npm run typecheck && npm test`) and confirm exit code 0 before concluding code or schema changes.
