@@ -28,7 +28,19 @@ export const HostQuotas = Type.Object({
 export type HostQuotas = Static<typeof HostQuotas>;
 
 export const HostListDirs = Type.Object({ machineId: Id, path: Type.String() });
-export const HostDirs = Type.Object({ path: Type.String(), dirs: Type.Array(Type.String()) });
+export const HostWorkspace = Type.Object({
+	name: Type.String({ minLength: 1, maxLength: 120 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	active: Type.Optional(Type.Boolean()),
+	tabs: Type.Optional(Type.Integer({ minimum: 0 })),
+	source: Type.Optional(Type.String({ maxLength: 32 })),
+});
+export type HostWorkspace = Static<typeof HostWorkspace>;
+export const HostDirs = Type.Object({
+	path: Type.String(),
+	dirs: Type.Array(Type.String()),
+	workspaces: Type.Optional(Type.Array(HostWorkspace, { maxItems: 64 })),
+});
 export const HostHerdrLayout = Type.Object({ machineId: Id });
 export const HostHerdrClose = Type.Object({ machineId: Id, paneId: Type.String({ minLength: 1 }) });
 export const HostHerdrClosed = Type.Object({

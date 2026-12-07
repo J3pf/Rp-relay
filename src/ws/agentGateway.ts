@@ -1,4 +1,5 @@
 import {
+	type AgentControlResult,
 	type AgentEvent,
 	type AgentHello,
 	type AgentSnapshot,
@@ -112,6 +113,9 @@ export class AgentSession {
 			}
 			case "user.message.ack":
 				messages.onAck(this.conn.agentId!, env.d as UserMessageAck);
+				return;
+			case "agent.control.result":
+				messages.onControlResult(this.conn.agentId!, env.d as AgentControlResult);
 				return;
 		}
 	}

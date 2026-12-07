@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "t": "agent.control.result",
+  "id": "01JA0000000000000000000304",
+  "re": "01JA0000000000000000000301",
+  "ts": 1760342400000,
+  "d": {
+    "reqId": "01JA0000000000000000000310",
+    "agentId": "01JA0000000000000000000001:sess-1",
+    "ok": true,
+    "action": "get_state",
+    "permissions": {
+      "available": true,
+      "mode": "auto",
+      "defaultMode": "normal",
+      "yolo": false
+    },
+    "review": {
+      "available": true,
+      "effective": "enabled",
+      "source": "clone",
+      "scopes": {
+        "global": "enabled",
+        "clone": "enabled"
+      }
+    },
+    "subagents": {
+      "available": true,
+      "items": []
+    }
+  }
+}

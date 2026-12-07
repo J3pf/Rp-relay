@@ -1,0 +1,19 @@
+{
+  "v": 1,
+  "t": "host.dirs",
+  "id": "01JA0000000000000000000402",
+  "ts": 1760342400000,
+  "d": {
+    "path": "/home/user/projects",
+    "dirs": ["api", "webapp"],
+    "workspaces": [
+      {
+        "name": "RemotePi",
+        "path": "/home/user/projects/RemotePi",
+        "active": true,
+        "tabs": 3,
+        "source": "gentle-shell-desktop"
+      }
+    ]
+  }
+}

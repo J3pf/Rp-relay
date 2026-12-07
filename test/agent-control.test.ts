@@ -1,0 +1,139 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { cleanup, connectAgent, connectApp, pairDevice, pairMachine, startRelay, type TestRelay } from "./helpers.js";
+
+let t: TestRelay;
+beforeAll(async () => {
+	t = await startRelay();
+});
+afterAll(async () => {
+	await t.stop();
+	cleanup(t);
+});
+
+describe("agent.control RPC routing", () => {
+	it("routes get_state and set_permission_mode end-to-end and attaches agentId", async () => {
+		const m = await pairMachine(t);
+		const d = await pairDevice(t);
+		const { client: agent, agentId } = await connectAgent(t, m);
+		const { client: app } = await connectApp(t, d);
+
+		const id1 = app.send("agent.control", { agentId, action: "get_state" });
+		const req1 = await agent.next("agent.control");
+		expect(req1.d).toMatchObject({
+			deviceId: d.deviceId,
+			action: "get_state",
+		});
+		const reqId1 = (req1.d as { reqId: string }).reqId;
+
+		agent.send("agent.control.result", {
+			reqId: reqId1,
+			ok: true,
+			action: "get_state",
+			permissions: { available: true, mode: "normal", defaultMode: "normal", yolo: false },
+			review: {
+				available: true,
+				effective: "enabled",
+				source: "default",
+				scopes: { global: "unset", clone: "unset" },
+			},
+			subagents: { available: true, items: [] },
+		});
+
+		const res1 = await app.next("agent.control.result");
+		expect(res1.re).toBe(id1);
+		expect(res1.d).toMatchObject({
+			reqId: reqId1,
+			agentId,
+			ok: true,
+			action: "get_state",
+			permissions: { available: true, mode: "normal" },
+		});
+
+		const id2 = app.send("agent.control", {
+			agentId,
+			action: "set_permission_mode",
+			mode: "auto",
+		});
+		const req2 = await agent.next("agent.control");
+		expect(req2.d).toMatchObject({ action: "set_permission_mode", mode: "auto" });
+		const reqId2 = (req2.d as { reqId: string }).reqId;
+
+		agent.send("agent.control.result", {
+			reqId: reqId2,
+			ok: true,
+			action: "set_permission_mode",
+			permissions: { available: true, mode: "auto", defaultMode: "normal", yolo: false },
+		});
+
+		const res2 = await app.next("agent.control.result");
+		expect(res2.re).toBe(id2);
+		expect(res2.d).toMatchObject({
+			agentId,
+			ok: true,
+			permissions: { mode: "auto" },
+		});
+
+		agent.close();
+		app.close();
+	});
+
+	it("validates required action parameters and blocks direct mode", async () => {
+		const m = await pairMachine(t);
+		const d = await pairDevice(t);
+		const { client: agent, agentId } = await connectAgent(t, m);
+		const { client: app } = await connectApp(t, d);
+
+		const id1 = app.send("agent.control", { agentId, action: "set_permission_mode" });
+		const err1 = await app.next("error");
+		expect(err1.re).toBe(id1);
+		expect(err1.d).toMatchObject({ code: "bad_request" });
+
+		const id2 = app.send("agent.control", { agentId, action: "set_review_mode" });
+		const err2 = await app.next("error");
+		expect(err2.re).toBe(id2);
+		expect(err2.d).toMatchObject({ code: "bad_request" });
+
+		const id3 = app.send("agent.control", { agentId, action: "cancel_subagent", taskId: "   " });
+		const err3 = await app.next("error");
+		expect(err3.re).toBe(id3);
+		expect(err3.d).toMatchObject({ code: "bad_request" });
+
+		const { client: direct } = await connectApp(t, d, "direct");
+		const id4 = direct.send("agent.control", { agentId, action: "get_state" });
+		const err4 = await direct.next("error");
+		expect(err4.re).toBe(id4);
+		expect(err4.d).toMatchObject({ code: "bad_request" });
+
+		direct.close();
+		agent.close();
+		app.close();
+	});
+
+	it("prevents cross-agent reqId spoofing and rejects pending waiters on disconnect", async () => {
+		const m = await pairMachine(t);
+		const d = await pairDevice(t);
+		const { client: agentA, agentId: agentAId } = await connectAgent(t, m, "sess-a");
+		const { client: agentB } = await connectAgent(t, m, "sess-b");
+		const { client: app } = await connectApp(t, d);
+
+		const id = app.send("agent.control", { agentId: agentAId, action: "get_state" });
+		const req = await agentA.next("agent.control");
+		const reqId = (req.d as { reqId: string }).reqId;
+
+		// Agent B attempts to spoof Agent A's control result with the same reqId
+		agentB.send("agent.control.result", {
+			reqId,
+			ok: true,
+			action: "get_state",
+		});
+
+		// Disconnecting Agent A must reject the pending waiter (proving B did not resolve it)
+		agentA.close();
+		const err = await app.next("error");
+		expect(err.re).toBe(id);
+		expect(err.d).toMatchObject({ code: "agent_offline" });
+
+		agentB.close();
+		app.close();
+	});
+});

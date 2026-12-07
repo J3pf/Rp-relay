@@ -6,6 +6,7 @@ import {
 	type AgentRef,
 	type AgentSubscribe,
 	type Answer,
+	type AppAgentControl,
 	type AppHello,
 	type AppPromptAnswer,
 	type AppState,
@@ -226,6 +227,16 @@ export class AppSession {
 				messages
 					.send(this.device.id, { agentId, ...rest })
 					.then((ack) => this.reply(env, "user.message.ack", ack))
+					.catch((e) => this.handleAsyncError(env, e));
+				return;
+			}
+			case "agent.control": {
+				if (this.conn.mode === "direct")
+					throw new RelayError("bad_request", "el canal directo no admite control de agente");
+				const d = env.d as Static<typeof AppAgentControl>;
+				messages
+					.control(this.device.id, d)
+					.then((res) => this.reply(env, "agent.control.result", res))
 					.catch((e) => this.handleAsyncError(env, e));
 				return;
 			}

@@ -92,4 +92,113 @@ export const PromptCancel = Type.Object({ promptId: Id });
 export const PromptAck = Type.Object({ promptId: Id, accepted: Type.Boolean() });
 export const Empty = Type.Object({});
 
+export const GentlePermissionMode = Type.Union([
+	Type.Literal("normal"),
+	Type.Literal("auto"),
+	Type.Literal("yolo"),
+	Type.Literal("super-yolo"),
+]);
+export type GentlePermissionMode = Static<typeof GentlePermissionMode>;
+
+export const GentleReviewScope = Type.Union([Type.Literal("clone"), Type.Literal("global")]);
+export type GentleReviewScope = Static<typeof GentleReviewScope>;
+
+export const GentleReviewWireScope = Type.Union([
+	Type.Literal("enabled"),
+	Type.Literal("disabled"),
+	Type.Literal("unset"),
+	Type.Literal("unknown"),
+]);
+export type GentleReviewWireScope = Static<typeof GentleReviewWireScope>;
+
+export const AgentControlAction = Type.Union([
+	Type.Literal("get_state"),
+	Type.Literal("set_permission_mode"),
+	Type.Literal("set_review_mode"),
+	Type.Literal("cancel_subagent"),
+]);
+export type AgentControlAction = Static<typeof AgentControlAction>;
+
+export const AgentControlRequest = Type.Object({
+	reqId: Id,
+	deviceId: Id,
+	action: AgentControlAction,
+	mode: Type.Optional(GentlePermissionMode),
+	enabled: Type.Optional(Type.Boolean()),
+	scope: Type.Optional(GentleReviewScope),
+	taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+});
+export type AgentControlRequest = Static<typeof AgentControlRequest>;
+
+export const GentlePermissionsState = Type.Object({
+	available: Type.Boolean(),
+	mode: Type.Optional(GentlePermissionMode),
+	defaultMode: Type.Optional(GentlePermissionMode),
+	yolo: Type.Optional(Type.Boolean()),
+});
+export type GentlePermissionsState = Static<typeof GentlePermissionsState>;
+
+export const GentleReviewState = Type.Object({
+	available: Type.Boolean(),
+	effective: Type.Union([Type.Literal("enabled"), Type.Literal("disabled"), Type.Literal("unknown")]),
+	source: Type.Union([Type.Literal("default"), Type.Literal("global"), Type.Literal("clone"), Type.Literal("unknown")]),
+	scopes: Type.Object({
+		global: GentleReviewWireScope,
+		clone: GentleReviewWireScope,
+	}),
+});
+export type GentleReviewState = Static<typeof GentleReviewState>;
+
+export const GentleSubagentUsage = Type.Object({
+	total: Type.Number({ minimum: 0 }),
+	cost: Type.Number({ minimum: 0 }),
+	input: Type.Optional(Type.Number({ minimum: 0 })),
+	output: Type.Optional(Type.Number({ minimum: 0 })),
+	cache: Type.Optional(Type.Number({ minimum: 0 })),
+	reasoning: Type.Optional(Type.Number({ minimum: 0 })),
+});
+export type GentleSubagentUsage = Static<typeof GentleSubagentUsage>;
+
+export const GentleSubagentItem = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	agent: Type.String({ maxLength: 200 }),
+	status: Type.String({ maxLength: 32 }),
+	model: Type.String({ maxLength: 128 }),
+	modelSource: Type.Optional(Type.String({ maxLength: 64 })),
+	fallbackFrom: Type.Optional(Type.String({ maxLength: 128 })),
+	thinking: Type.Optional(Type.String({ maxLength: 32 })),
+	lastStep: Type.String({ maxLength: 64 }),
+	usage: GentleSubagentUsage,
+	turns: Type.Optional(Type.Integer({ minimum: 0 })),
+	toolCalls: Type.Optional(Type.Integer({ minimum: 0 })),
+	activeTool: Type.Optional(Type.String({ maxLength: 64 })),
+});
+export type GentleSubagentItem = Static<typeof GentleSubagentItem>;
+
+export const GentleSubagentsState = Type.Object({
+	available: Type.Boolean(),
+	items: Type.Array(GentleSubagentItem, { maxItems: 50 }),
+});
+export type GentleSubagentsState = Static<typeof GentleSubagentsState>;
+
+export const GentleSubagentCancelResult = Type.Object({
+	taskId: Type.String({ minLength: 1, maxLength: 128 }),
+	requested: Type.Boolean(),
+	changed: Type.Boolean(),
+});
+export type GentleSubagentCancelResult = Static<typeof GentleSubagentCancelResult>;
+
+export const AgentControlResult = Type.Object({
+	reqId: Id,
+	agentId: Type.Optional(Id),
+	ok: Type.Boolean(),
+	action: AgentControlAction,
+	permissions: Type.Optional(GentlePermissionsState),
+	review: Type.Optional(GentleReviewState),
+	subagents: Type.Optional(GentleSubagentsState),
+	cancelled: Type.Optional(GentleSubagentCancelResult),
+	error: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type AgentControlResult = Static<typeof AgentControlResult>;
+
 export { Answer, AnswerBody, PromptOpen, PromptResolved, UserMessageAck, UserMessageBody };

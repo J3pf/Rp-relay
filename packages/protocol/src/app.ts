@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { AgentControlAction, GentlePermissionMode, GentleReviewScope } from "./agent.js";
 import {
 	AgentStatus,
 	Answer,
@@ -115,6 +116,15 @@ export const AgentArchived = Type.Object({
 });
 export const AgentPurge = Type.Object({ agentId: Id });
 export const AppUserMessage = Type.Composite([UserMessageBody, Type.Object({ agentId: Id })]);
+export const AppAgentControl = Type.Object({
+	agentId: Id,
+	action: AgentControlAction,
+	mode: Type.Optional(GentlePermissionMode),
+	enabled: Type.Optional(Type.Boolean()),
+	scope: Type.Optional(GentleReviewScope),
+	taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+});
+export type AppAgentControl = Static<typeof AppAgentControl>;
 export const AppPromptAnswer = Type.Object({ promptId: Id, answer: Answer });
 export const PushAck = Type.Object({ pushId: Id });
 

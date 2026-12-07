@@ -1,0 +1,47 @@
+{
+  "v": 1,
+  "t": "agent.control.result",
+  "id": "01JA0000000000000000000303",
+  "ts": 1760342400000,
+  "d": {
+    "reqId": "01JA0000000000000000000310",
+    "ok": true,
+    "action": "get_state",
+    "permissions": {
+      "available": true,
+      "mode": "auto",
+      "defaultMode": "normal",
+      "yolo": false
+    },
+    "review": {
+      "available": true,
+      "effective": "enabled",
+      "source": "clone",
+      "scopes": {
+        "global": "enabled",
+        "clone": "enabled"
+      }
+    },
+    "subagents": {
+      "available": true,
+      "items": [
+        {
+          "id": "task-1",
+          "agent": "research",
+          "status": "running",
+          "model": "claude-sonnet-4-5",
+          "lastStep": "writing",
+          "usage": {
+            "total": 4200,
+            "cost": 0.012,
+            "input": 3000,
+            "output": 1200
+          },
+          "turns": 2,
+          "toolCalls": 4,
+          "activeTool": "read"
+        }
+      ]
+    }
+  }
+}

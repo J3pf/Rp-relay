@@ -1,4 +1,4 @@
-import type { SealedText } from "@j3pf/rp-protocol";
+import type { AgentControlResult, AppAgentControl, SealedText } from "@j3pf/rp-protocol";
 import { type Attachment, envelope, type UserMessageAck } from "@j3pf/rp-protocol";
 import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
@@ -16,6 +16,7 @@ export interface SendUserMessage {
 
 const KEEP = 100;
 const MAX_DONE_AGENTS = 2_000;
+const MAX_CONTROL_WAITERS = 256;
 
 /** Enrutamiento de mensajes de usuario con idempotencia por `clientMsgId` (RESILIENCIA §3.2). */
 export class MessageService {
@@ -24,6 +25,10 @@ export class MessageService {
 	private waiters = new Map<
 		string,
 		{ agentId: string; resolve: (a: UserMessageAck) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+	>();
+	private controlWaiters = new Map<
+		string,
+		{ agentId: string; resolve: (r: AgentControlResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
 	>();
 
 	constructor(private c: () => Ctx) {}
@@ -134,12 +139,85 @@ export class MessageService {
 		conn.send(envelope("agent.abort", {}));
 	}
 
+	async control(deviceId: string, req: AppAgentControl): Promise<AgentControlResult> {
+		const { repos, hub, config } = this.c();
+		const agent = repos.agents.get(req.agentId);
+		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
+		if (!agent || !machine || machine.revoked_at) throw new RelayError("not_found", "agente desconocido");
+		if (req.action === "set_permission_mode" && !req.mode) {
+			throw new RelayError("bad_request", "mode es obligatorio para set_permission_mode");
+		}
+		if (req.action === "set_review_mode" && typeof req.enabled !== "boolean") {
+			throw new RelayError("bad_request", "enabled es obligatorio para set_review_mode");
+		}
+		if (req.action === "cancel_subagent" && !req.taskId?.trim()) {
+			throw new RelayError("bad_request", "taskId es obligatorio para cancel_subagent");
+		}
+		const conn = hub.agents.get(req.agentId);
+		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
+		if (this.controlWaiters.size >= MAX_CONTROL_WAITERS) {
+			throw new RelayError("conflict", "demasiadas solicitudes de control en curso");
+		}
+
+		const reqId = ulid();
+		const k = this.key(req.agentId, reqId);
+		const p = new Promise<AgentControlResult>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.controlWaiters.delete(k);
+				reject(new RelayError("agent_timeout", "el agente no respondió a la acción de control a tiempo"));
+			}, config.limits.userMessageTimeoutMs);
+			timer.unref();
+			this.controlWaiters.set(k, { agentId: req.agentId, resolve, reject, timer });
+		});
+
+		const ok = conn.send(
+			envelope(
+				"agent.control",
+				{
+					reqId,
+					deviceId,
+					action: req.action,
+					...(req.mode !== undefined ? { mode: req.mode } : {}),
+					...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
+					...(req.scope !== undefined ? { scope: req.scope } : {}),
+					...(req.taskId?.trim() ? { taskId: req.taskId.trim() } : {}),
+				},
+				{ id: ulid() },
+			),
+		);
+		if (!ok) {
+			const w = this.controlWaiters.get(k);
+			if (w) clearTimeout(w.timer);
+			this.controlWaiters.delete(k);
+			throw new RelayError("agent_offline", "no se pudo entregar la acción de control al agente");
+		}
+		const now = Date.now();
+		conn.lastTouchAt = now;
+		repos.agents.touch(req.agentId, now);
+		return p;
+	}
+
+	onControlResult(agentId: string, result: AgentControlResult): void {
+		const k = this.key(agentId, result.reqId);
+		const w = this.controlWaiters.get(k);
+		if (!w) return;
+		this.controlWaiters.delete(k);
+		clearTimeout(w.timer);
+		w.resolve({ ...result, agentId });
+	}
+
 	onAgentDisconnected(agentId: string): void {
 		for (const [k, w] of this.waiters) {
 			if (w.agentId !== agentId) continue;
 			clearTimeout(w.timer);
 			this.waiters.delete(k);
 			this.pending.delete(k);
+			w.reject(new RelayError("agent_offline", "el agente se desconectó"));
+		}
+		for (const [k, w] of this.controlWaiters) {
+			if (w.agentId !== agentId) continue;
+			clearTimeout(w.timer);
+			this.controlWaiters.delete(k);
 			w.reject(new RelayError("agent_offline", "el agente se desconectó"));
 		}
 	}
@@ -151,7 +229,9 @@ export class MessageService {
 
 	dispose(): void {
 		for (const w of this.waiters.values()) clearTimeout(w.timer);
+		for (const w of this.controlWaiters.values()) clearTimeout(w.timer);
 		this.waiters.clear();
+		this.controlWaiters.clear();
 		this.pending.clear();
 	}
 }
