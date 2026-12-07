@@ -81,7 +81,7 @@ describe("push sellado por APNs (PROTOCOLO-V2 §10)", () => {
 	});
 
 	it("un prompt sellado sin cuerpo para el dispositivo llega sin contenido, no con objetos sellados", async () => {
-		const dev = await iosDevice("iPhone opaco");
+		await iosDevice("iPhone opaco");
 		const machine = await pairMachine(t, "pc-apns-opaco");
 		const agent = await connectAgent(t, machine, "sess-apns-opaco");
 

@@ -1,0 +1,33 @@
+{
+  "v": 1,
+  "t": "agent.control.result",
+  "id": "01JA0000000000000000000321",
+  "re": "01JA0000000000000000000320",
+  "ts": 1760342400000,
+  "d": {
+    "reqId": "01JA0000000000000000000322",
+    "agentId": "01JA0000000000000000000001:sess-1",
+    "ok": true,
+    "action": "get_state",
+    "profiles": {
+      "available": true,
+      "active": "fast-local",
+      "items": ["default", "fast-local"]
+    },
+    "sessions": {
+      "available": true,
+      "canSwitch": false,
+      "items": [
+        {
+          "id": "sess-1",
+          "name": "Phase 4 polish",
+          "modified": 1760342400000,
+          "messageCount": 12,
+          "firstMessage": "Review the gentle control plane",
+          "project": "RemotePi",
+          "current": true
+        }
+      ]
+    }
+  }
+}

@@ -1,5 +1,11 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { AgentControlAction, GentlePermissionMode, GentleReviewScope } from "./agent.js";
+import {
+	AgentControlAction,
+	GentlePermissionMode,
+	GentleProfileMode,
+	GentleReviewScope,
+	GentleSessionsScope,
+} from "./agent.js";
 import {
 	AgentStatus,
 	Answer,
@@ -123,6 +129,11 @@ export const AppAgentControl = Type.Object({
 	enabled: Type.Optional(Type.Boolean()),
 	scope: Type.Optional(GentleReviewScope),
 	taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	profile: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	profileMode: Type.Optional(GentleProfileMode),
+	confirmation: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	sessionScope: Type.Optional(GentleSessionsScope),
+	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 });
 export type AppAgentControl = Static<typeof AppAgentControl>;
 export const AppPromptAnswer = Type.Object({ promptId: Id, answer: Answer });

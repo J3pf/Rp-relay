@@ -116,8 +116,18 @@ export const AgentControlAction = Type.Union([
 	Type.Literal("set_permission_mode"),
 	Type.Literal("set_review_mode"),
 	Type.Literal("cancel_subagent"),
+	Type.Literal("apply_profile"),
+	Type.Literal("clear_profile"),
+	Type.Literal("list_sessions"),
+	Type.Literal("switch_session"),
 ]);
 export type AgentControlAction = Static<typeof AgentControlAction>;
+
+export const GentleProfileMode = Type.Union([Type.Literal("session"), Type.Literal("default")]);
+export type GentleProfileMode = Static<typeof GentleProfileMode>;
+
+export const GentleSessionsScope = Type.Union([Type.Literal("project"), Type.Literal("all")]);
+export type GentleSessionsScope = Static<typeof GentleSessionsScope>;
 
 export const AgentControlRequest = Type.Object({
 	reqId: Id,
@@ -127,6 +137,11 @@ export const AgentControlRequest = Type.Object({
 	enabled: Type.Optional(Type.Boolean()),
 	scope: Type.Optional(GentleReviewScope),
 	taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	profile: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	profileMode: Type.Optional(GentleProfileMode),
+	confirmation: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	sessionScope: Type.Optional(GentleSessionsScope),
+	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 });
 export type AgentControlRequest = Static<typeof AgentControlRequest>;
 
@@ -188,6 +203,56 @@ export const GentleSubagentCancelResult = Type.Object({
 });
 export type GentleSubagentCancelResult = Static<typeof GentleSubagentCancelResult>;
 
+export const GentleProfileNote = Type.Object({
+	level: Type.Union([Type.Literal("info"), Type.Literal("warning"), Type.Literal("error")]),
+	text: Type.String({ maxLength: 500 }),
+});
+export type GentleProfileNote = Static<typeof GentleProfileNote>;
+
+export const GentleProfilesState = Type.Object({
+	available: Type.Boolean(),
+	active: OptNullable(Type.String({ maxLength: 128 })),
+	items: Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 64 }),
+});
+export type GentleProfilesState = Static<typeof GentleProfilesState>;
+
+export const GentleProfileApplyResult = Type.Object({
+	status: Type.Union([
+		Type.Literal("applied"),
+		Type.Literal("not_applied"),
+		Type.Literal("confirmation_required"),
+		Type.Literal("cleared"),
+		Type.Literal("unchanged"),
+		Type.Literal("unknown_profile"),
+		Type.Literal("busy"),
+	]),
+	profile: Type.Optional(Type.String({ maxLength: 128 })),
+	mode: Type.Optional(GentleProfileMode),
+	title: Type.Optional(Type.String({ maxLength: 200 })),
+	message: Type.Optional(Type.String({ maxLength: 1000 })),
+	confirmation: Type.Optional(Type.String({ maxLength: 128 })),
+	notes: Type.Optional(Type.Array(GentleProfileNote, { maxItems: 20 })),
+});
+export type GentleProfileApplyResult = Static<typeof GentleProfileApplyResult>;
+
+export const GentleSessionItem = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 256 }),
+	name: Type.Optional(Type.String({ maxLength: 200 })),
+	modified: Type.Number({ minimum: 0 }),
+	messageCount: Type.Optional(Type.Integer({ minimum: 0 })),
+	firstMessage: Type.String({ maxLength: 200 }),
+	project: Type.String({ maxLength: 128 }),
+	current: Type.Boolean(),
+});
+export type GentleSessionItem = Static<typeof GentleSessionItem>;
+
+export const GentleSessionsState = Type.Object({
+	available: Type.Boolean(),
+	canSwitch: Type.Boolean(),
+	items: Type.Array(GentleSessionItem, { maxItems: 30 }),
+});
+export type GentleSessionsState = Static<typeof GentleSessionsState>;
+
 export const AgentControlResult = Type.Object({
 	reqId: Id,
 	agentId: Type.Optional(Id),
@@ -197,6 +262,9 @@ export const AgentControlResult = Type.Object({
 	review: Type.Optional(GentleReviewState),
 	subagents: Type.Optional(GentleSubagentsState),
 	cancelled: Type.Optional(GentleSubagentCancelResult),
+	profiles: Type.Optional(GentleProfilesState),
+	profileResult: Type.Optional(GentleProfileApplyResult),
+	sessions: Type.Optional(GentleSessionsState),
 	error: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type AgentControlResult = Static<typeof AgentControlResult>;

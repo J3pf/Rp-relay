@@ -146,7 +146,7 @@ describe("release workflow", () => {
 		const release = jobs().get("github-release");
 		expect(release).toBeDefined();
 		expect(release).toMatch(/body_path:\s*\$\{\{\s*steps\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]+\s*\}\}/);
-		expect(workflow).toContain("docs/RELEASE-NOTES-${GITHUB_REF_NAME#v}.md");
+		expect(workflow).toContain(["docs/RELEASE-NOTES-$", "{GITHUB_REF_NAME#v}.md"].join(""));
 	});
 
 	it("does not let GitHub generate the body over the curated notes", () => {

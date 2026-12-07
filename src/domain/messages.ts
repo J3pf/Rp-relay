@@ -153,6 +153,12 @@ export class MessageService {
 		if (req.action === "cancel_subagent" && !req.taskId?.trim()) {
 			throw new RelayError("bad_request", "taskId es obligatorio para cancel_subagent");
 		}
+		if (req.action === "apply_profile" && !req.profile?.trim()) {
+			throw new RelayError("bad_request", "profile es obligatorio para apply_profile");
+		}
+		if (req.action === "switch_session" && !req.sessionId?.trim()) {
+			throw new RelayError("bad_request", "sessionId es obligatorio para switch_session");
+		}
 		const conn = hub.agents.get(req.agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
 		if (this.controlWaiters.size >= MAX_CONTROL_WAITERS) {
@@ -181,6 +187,11 @@ export class MessageService {
 					...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
 					...(req.scope !== undefined ? { scope: req.scope } : {}),
 					...(req.taskId?.trim() ? { taskId: req.taskId.trim() } : {}),
+					...(req.profile?.trim() ? { profile: req.profile.trim() } : {}),
+					...(req.profileMode !== undefined ? { profileMode: req.profileMode } : {}),
+					...(req.confirmation?.trim() ? { confirmation: req.confirmation.trim() } : {}),
+					...(req.sessionScope !== undefined ? { sessionScope: req.sessionScope } : {}),
+					...(req.sessionId?.trim() ? { sessionId: req.sessionId.trim() } : {}),
 				},
 				{ id: ulid() },
 			),

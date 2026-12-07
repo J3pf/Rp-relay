@@ -62,8 +62,9 @@ npm run dev         # Start local relay via tsx
 1. **Protocol Adherence**:
    - All inbound HTTP and WebSocket payloads must be validated with TypeBox schemas before entering domain repositories.
    - Any wire-shape change must remain additive on `v: 1` (`WIRE_VERSION`) and ship with updated fixtures in `packages/protocol/fixtures/`.
-2. **Host RPC Routing**:
-   - App-to-host RPCs (`host.list_dirs`, `host.herdr_layout`, `host.spawn` [with optional `worktree` spec], `host.kill`, `host.git_diff`, `host.git_discard`, `host.file_export`, `host.files.list`, `host.file.read`, `host.term.snapshot`, `host.term.input`, `host.worktree.remove`) must route strictly between the requesting authenticated mobile session and the paired host machine. Never broadcast host actions to unmatched sessions.
+2. **Host & Agent Control RPC Routing**:
+   - App-to-host RPCs (`host.list_dirs` [returning optional Gentle Desktop `workspaces`], `host.herdr_layout`, `host.spawn` [with optional `worktree` spec], `host.kill`, `host.git_diff`, `host.git_discard`, `host.file_export`, `host.files.list`, `host.file.read`, `host.term.snapshot`, `host.term.input`, `host.worktree.remove`, `host.memory.query`) must route strictly between the requesting authenticated mobile session and the paired host machine. Never broadcast host actions to unmatched sessions.
+   - App-to-agent control RPC (`agent.control` → `agent.control.result` in `src/domain/messages.ts`) supports `get_state`, `set_permission_mode`, `set_review_mode`, `cancel_subagent`, `apply_profile`, `clear_profile`, `list_sessions`, and `switch_session`; it rejects `direct`-mode sockets and revoked machines, isolates pending `reqId`s per `agentId`, and cleans up waiters on disconnect/dispose.
    - Relay-initiated host RPCs cover `host.herdr_close` and preview HTTP tunneling (`host.tunnel.http.req` → `host.tunnel.http.res` + streamed `host.tunnel.http.chunk`).
    - `host.preview.open` is handled in `PreviewService` (`src/domain/preview.ts`), issuing short-lived tokens bound strictly to an online, unredacted agent's active `devPorts`.
    - `host.file_export.result` must validate the stored blob (`uploaded_by`, `size`, `sha256`, expiry) before inserting a `blob_device_grants` row for the requesting device.

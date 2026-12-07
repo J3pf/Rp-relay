@@ -67,7 +67,7 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 	});
 
 	it("reenvía un mensaje del móvil con texto sellado hasta el agente", async () => {
-		const { dev, agent, app } = await setup("sealed-message");
+		const { agent, app } = await setup("sealed-message");
 		const text = sealed("mensaje");
 		const clientMsgId = newMessageId();
 
@@ -82,7 +82,7 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 	});
 
 	it("sigue transportando texto en claro v1 sin tocarlo", async () => {
-		const { dev, agent, app } = await setup("plain");
+		const { agent, app } = await setup("plain");
 		app.client.send("user.message", { agentId: agent.agentId, clientMsgId: newMessageId(), text: "hola, mundo" });
 		const got = await agent.client.next("user.message");
 		expect((got.d as { text: unknown }).text).toBe("hola, mundo");
@@ -100,7 +100,7 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 	});
 
 	it("una respuesta con texto sellado llega al agente intacta", async () => {
-		const { dev, agent, app } = await setup("sealed-answer");
+		const { agent, app } = await setup("sealed-answer");
 		const promptId = newMessageId();
 		agent.client.send("prompt.open", { ...promptBody(agent.agentId), promptId, title: "¿Nombre?" });
 		await app.client.next("prompt.opened");

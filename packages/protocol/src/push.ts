@@ -1,5 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { Danger, Id, Option, OptNullable, PromptCategory, PromptKind } from "./common.js";
+import { Danger, Id, OptNullable, PromptCategory, PromptKind } from "./common.js";
 import { Sealed, SealedText } from "./e2e.js";
 
 export const PushKind = Type.Union([
