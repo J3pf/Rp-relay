@@ -1,0 +1,12 @@
+{
+  "v": 1,
+  "t": "host.memory.query",
+  "id": "01JA0000000000000000000201",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "cwd": "/home/user/projects/webapp",
+    "query": "auth",
+    "limit": 40
+  }
+}

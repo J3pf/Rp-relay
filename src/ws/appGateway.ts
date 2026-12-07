@@ -291,6 +291,7 @@ export class AppSession {
 			case "host.term.snapshot":
 			case "host.term.input":
 			case "host.worktree.remove":
+			case "host.memory.query":
 				hosts.forward(this.conn, env);
 				return;
 			case "host.preview.open": {

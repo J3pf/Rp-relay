@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "t": "host.memory.result",
+  "id": "01JA0000000000000000000201",
+  "ts": 1760342400100,
+  "d": {
+    "project": "webapp",
+    "observations": [
+      {
+        "id": 42,
+        "type": "decision",
+        "title": "Use PKCE for OAuth login",
+        "content": "What: Switched login flow to PKCE.\nWhy: Mobile clients cannot hold a static client secret.",
+        "project": "webapp",
+        "scope": "project",
+        "topicKey": "architecture/auth-model",
+        "revisionCount": 2,
+        "createdAt": "2026-12-01T10:00:00Z",
+        "updatedAt": "2026-12-05T12:30:00Z"
+      }
+    ],
+    "hasMore": false
+  }
+}

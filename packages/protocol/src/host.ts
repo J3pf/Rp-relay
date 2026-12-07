@@ -1,5 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
-import { Id, MachineQuota, OptNullable } from "./common.js";
+import { Id, MachineQuota, Nullable, OptNullable } from "./common.js";
 
 export const HostBackends = Type.Object({
 	herdr: OptNullable(Type.String()),
@@ -283,6 +283,38 @@ export const HostWorktreeRemoveResult = Type.Object({
 	error: Type.Optional(Type.String()),
 });
 export type HostWorktreeRemoveResult = Static<typeof HostWorktreeRemoveResult>;
+
+export const HostMemoryQuery = Type.Object({
+	machineId: Id,
+	cwd: Type.Optional(Type.String({ minLength: 1 })),
+	project: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	allProjects: Type.Optional(Type.Boolean()),
+	query: Type.Optional(Type.String({ maxLength: 200 })),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
+});
+export type HostMemoryQuery = Static<typeof HostMemoryQuery>;
+
+export const HostMemoryObservation = Type.Object({
+	id: Type.Integer(),
+	type: Type.String(),
+	title: Type.String(),
+	content: Type.String(),
+	project: OptNullable(Type.String()),
+	scope: Type.Optional(Type.String()),
+	topicKey: OptNullable(Type.String()),
+	revisionCount: Type.Optional(Type.Integer({ minimum: 0 })),
+	createdAt: Type.Optional(Type.String()),
+	updatedAt: Type.Optional(Type.String()),
+});
+export type HostMemoryObservation = Static<typeof HostMemoryObservation>;
+
+export const HostMemoryResult = Type.Object({
+	project: Nullable(Type.String()),
+	observations: Type.Array(HostMemoryObservation),
+	hasMore: Type.Boolean(),
+	error: Type.Optional(Type.String()),
+});
+export type HostMemoryResult = Static<typeof HostMemoryResult>;
 
 export const HostSummary = Type.Object({
 	machineId: Id,
