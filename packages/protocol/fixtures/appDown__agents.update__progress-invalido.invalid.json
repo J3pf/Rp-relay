@@ -1,0 +1,32 @@
+{
+  "v": 1,
+  "t": "agents.update",
+  "ts": 1760342400000,
+  "d": {
+    "upsert": [
+      {
+        "agentId": "01JA0000000000000000000001:sess-progress-bad",
+        "machineId": "01JA0000000000000000000001",
+        "machineName": "Devbox",
+        "machineContext": "personal",
+        "machineColor": "#4F7DF3",
+        "sessionName": "build task",
+        "cwd": "/home/user/webapp",
+        "gitBranch": "main",
+        "model": null,
+        "status": "working",
+        "online": true,
+        "lastSeenAt": 1760342400000,
+        "openPromptCount": 0,
+        "lastMessagePreview": null,
+        "launcher": "claude",
+        "herdr": null,
+        "gentleMode": null,
+        "redacted": false,
+        "spawnedByHost": false,
+        "progress": 101
+      }
+    ],
+    "remove": []
+  }
+}

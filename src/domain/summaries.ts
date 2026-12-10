@@ -37,6 +37,15 @@ function parseContextSpec(spec: string | null | undefined): {
 	return { contextTokens: tokens, contextWindow: window, contextPercent: percent };
 }
 
+export function parseProgressSpec(spec: string | null | undefined): number | null {
+	if (!spec || typeof spec !== "string") return null;
+	const trimmed = spec.trim();
+	if (!/^\d{1,3}$/.test(trimmed)) return null;
+	const value = Number.parseInt(trimmed, 10);
+	if (!Number.isInteger(value) || value < 0 || value > 100) return null;
+	return value;
+}
+
 export function parseDevPortsSpec(spec: string | null | undefined): DevPort[] {
 	if (!spec || typeof spec !== "string") return [];
 	const seen = new Set<number>();
@@ -129,6 +138,7 @@ export class Summaries {
 		const online = hub.agents.has(a.id);
 		const ctxUsage = extractContextFromRow(statuses, herdr);
 		const devPorts = online && a.redacted !== 1 ? parseDevPortsSpec(statuses?.["rp:ports"]) : [];
+		const progress = online ? parseProgressSpec(statuses?.["rp:progress"]) : null;
 		return {
 			agentId: a.id,
 			machineId: a.machine_id,
@@ -153,6 +163,7 @@ export class Summaries {
 			...(a.status === "working" && a.status_detail && a.redacted !== 1 ? { activeTask: a.status_detail } : {}),
 			...(ctxUsage ?? {}),
 			...(devPorts.length > 0 ? { devPorts } : {}),
+			...(progress !== null ? { progress } : {}),
 		};
 	}
 

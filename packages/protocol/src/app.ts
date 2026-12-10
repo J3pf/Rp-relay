@@ -71,6 +71,7 @@ export const AgentSummary = Type.Object({
 	contextWindow: OptNullable(Type.Integer({ minimum: 0 })),
 	contextPercent: OptNullable(Type.Integer({ minimum: 0, maximum: 100 })),
 	devPorts: Type.Optional(Type.Array(DevPort, { maxItems: 16 })),
+	progress: OptNullable(Type.Integer({ minimum: 0, maximum: 100 })),
 	caps: Type.Optional(Caps),
 });
 export type AgentSummary = Static<typeof AgentSummary>;
