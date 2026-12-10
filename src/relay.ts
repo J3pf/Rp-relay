@@ -134,7 +134,7 @@ export class Relay {
 			repos,
 			hub,
 			auth: new Authenticator(repos),
-			pairing: new PairingService(repos, config.relayName),
+			pairing: new PairingService(repos, config.relayName, () => ctx.agents.broadcastDevicesDirectory()),
 			summaries: new Summaries(get),
 			publisher: new Publisher(get),
 			agents: new AgentService(get),

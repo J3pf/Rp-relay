@@ -10,6 +10,7 @@ export class PairingService {
 	constructor(
 		private repos: Repos,
 		private relayName: string,
+		private onDevicesChanged?: () => void,
 	) {}
 
 	createCode(
@@ -39,6 +40,7 @@ export class PairingService {
 			pubkey: req.pubkey ?? null,
 			now: Date.now(),
 		});
+		if (req.pubkey) this.onDevicesChanged?.();
 		return {
 			deviceId,
 			deviceToken,

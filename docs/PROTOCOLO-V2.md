@@ -120,6 +120,9 @@ AAD_chunk         = keyIdEmisor || 0x00 || "blob" || 0x00 || nonceBase || índic
 - `GET /v1/machines` y los elementos de `machines.update` ganan `pubkey` (público, sin autenticidad implícita).
 - `agent.welcome` gana `devices: [{ deviceId, pubkey, caps }]`: el directorio inverso, para que la máquina
   pueda sellar el push y los previews de cada dispositivo. Sólo claves públicas, sin nombres ni tokens.
+- `agent.devices.update` (`{ devices: [{ deviceId, pubkey, caps }] }`): broadcast del relay hacia los agentes
+  conectados cada vez que se empareja un dispositivo con `pubkey` o se revoca un dispositivo, para que el
+  directorio E2E se actualice en vivo sin reconectar la sesión (p. ej. tras escanear el QR de `/rp serve`).
 - `POST /v1/pair/device` acepta `pubkey` opcional; `POST /v1/pair/machine` también. Sin `pubkey`, la máquina
   o el dispositivo siguen funcionando en claro (S1: nada se rompe).
 - **Modo relay**: el dispositivo fija la primera clave que ve para esa máquina (TOFU) y **avisa** cuando cambia,

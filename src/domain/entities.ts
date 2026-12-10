@@ -7,9 +7,12 @@ export class EntityService {
 	constructor(private c: () => Ctx) {}
 
 	revokeDevice(id: string): boolean {
-		const { repos, hub } = this.c();
+		const { repos, hub, agents } = this.c();
 		const ok = repos.devices.revoke(id, Date.now());
-		if (ok) hub.closeDevice(id, CloseCode.Unauthorized, "device revoked");
+		if (ok) {
+			hub.closeDevice(id, CloseCode.Unauthorized, "device revoked");
+			agents.broadcastDevicesDirectory();
+		}
 		return ok;
 	}
 

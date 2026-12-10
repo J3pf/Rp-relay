@@ -40,8 +40,9 @@ export const Option = Type.Object({
 export type Option = Static<typeof Option>;
 
 export const Question = Type.Object({
-	question: Type.String(),
-	header: Type.Optional(Type.String()),
+	/** Texto en claro (v1) o sellado (v2, PROTOCOLO-V2 §4). */
+	question: SealedText,
+	header: Type.Optional(SealedText),
 	multiSelect: Type.Optional(Type.Boolean()),
 	allowFreeText: Type.Optional(Type.Boolean()),
 	options: Type.Array(Option),

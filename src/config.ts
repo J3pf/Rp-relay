@@ -116,12 +116,19 @@ function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	return c;
 }
 
+export const SINGLE_HOST_DEFAULT_DIRECT_PING_MS = 45_000;
+
 /** Normaliza (aplica defaults) y valida un objeto de configuración. */
 export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): Config {
 	const merged = applyEnv((raw ?? {}) as Json, env);
 	merged.listen ??= {};
 	merged.backup ??= {};
 	merged.limits ??= {};
+	// Behind tunnels (Cloudflare quick/named tunnels close idle WebSockets around ~100s),
+	// single-host defaults DirectPush keepalive to 45s unless explicitly overridden.
+	if (merged.profile === "single-host" && merged.limits.directPingMs === undefined) {
+		merged.limits.directPingMs = SINGLE_HOST_DEFAULT_DIRECT_PING_MS;
+	}
 	const withDefaults = Value.Default(ConfigSchema, merged);
 	const cleaned = Value.Clean(ConfigSchema, withDefaults);
 	if (!Value.Check(ConfigSchema, cleaned)) {

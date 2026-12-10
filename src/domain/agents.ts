@@ -128,10 +128,7 @@ export class AgentService {
 					lastSeq: epochChanged ? null : row.last_seq,
 					pendingAnswers,
 					relayId: repos.meta.relayId(),
-					devices: repos.devices
-						.active()
-						.filter((d) => d.pubkey)
-						.map((d) => ({ deviceId: d.id, pubkey: d.pubkey as string, caps: ["enc1"] })),
+					devices: this.activeDeviceDirectory(),
 				},
 				reqId ? { re: reqId } : {},
 			),
@@ -633,6 +630,22 @@ export class AgentService {
 			return true;
 		}
 		return this.archive(agentId);
+	}
+
+	activeDeviceDirectory(): Array<{ deviceId: string; pubkey: string; caps: Array<"enc1"> }> {
+		return this.c()
+			.repos.devices.active()
+			.filter((d) => d.pubkey)
+			.map((d) => ({ deviceId: d.id, pubkey: d.pubkey as string, caps: ["enc1"] }));
+	}
+
+	broadcastDevicesDirectory(): void {
+		const { hub } = this.c();
+		if (hub.agents.size === 0) return;
+		const msg = envelope("agent.devices.update", { devices: this.activeDeviceDirectory() });
+		for (const conn of hub.agents.values()) {
+			conn.send(msg);
+		}
 	}
 
 	dispose(): void {

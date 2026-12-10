@@ -75,6 +75,13 @@ export const AgentClosed = Type.Object({ reason: Type.Literal("pane_closed") });
 
 // ---- Relay → Plugin (PROTOCOLO §5) ----
 
+export const AgentDeviceEntry = Type.Object({
+	deviceId: Id,
+	pubkey: Type.String(),
+	caps: Type.Optional(Caps),
+});
+export type AgentDeviceEntry = Static<typeof AgentDeviceEntry>;
+
 export const AgentWelcome = Type.Object({
 	serverTime: Type.Number(),
 	lastSeq: Nullable(Type.Integer({ minimum: 0 })),
@@ -82,11 +89,15 @@ export const AgentWelcome = Type.Object({
 	relayId: Type.Optional(Type.String()),
 	caps: Type.Optional(Caps),
 	/** Directorio inverso (PROTOCOLO-V2 §7): claves públicas de los dispositivos, para sellar el push. */
-	devices: Type.Optional(
-		Type.Array(Type.Object({ deviceId: Id, pubkey: Type.String(), caps: Type.Optional(Caps) }), { maxItems: 64 }),
-	),
+	devices: Type.Optional(Type.Array(AgentDeviceEntry, { maxItems: 64 })),
 });
 export type AgentWelcome = Static<typeof AgentWelcome>;
+
+/** Actualización en vivo del directorio de dispositivos E2E hacia agentes conectados (PROTOCOLO-V2 §7). */
+export const AgentDevicesUpdate = Type.Object({
+	devices: Type.Array(AgentDeviceEntry, { maxItems: 64 }),
+});
+export type AgentDevicesUpdate = Static<typeof AgentDevicesUpdate>;
 
 export const PromptCancel = Type.Object({ promptId: Id });
 export const PromptAck = Type.Object({ promptId: Id, accepted: Type.Boolean() });

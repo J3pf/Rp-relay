@@ -4,6 +4,7 @@ import {
 	AgentClosed,
 	AgentControlRequest,
 	AgentControlResult,
+	AgentDevicesUpdate,
 	AgentEvent,
 	AgentHello,
 	AgentSnapshot,
@@ -110,6 +111,7 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 	},
 	down: {
 		"agent.welcome": AgentWelcome,
+		"agent.devices.update": AgentDevicesUpdate,
 		"agent.resync": Empty,
 		"user.message": UserMessageBody,
 		"agent.control": AgentControlRequest,
