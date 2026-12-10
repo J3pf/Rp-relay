@@ -1,4 +1,4 @@
-import { validateMessage } from "@j3pf/rp-protocol";
+import { carriesSealedText, validateMessage } from "@j3pf/rp-protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig, SINGLE_HOST_DEFAULT_DIRECT_PING_MS } from "../src/config.js";
 import { cleanup, connectAgent, pairMachine, startRelay, type TestRelay } from "./helpers.js";
@@ -55,6 +55,30 @@ describe("Direct Mode P0 fixes (Rp-relay)", () => {
 				},
 			});
 			expect(res.ok).toBe(true);
+		});
+
+		it("detects sealed boxes in questions[].question and questions[].header via carriesSealedText", () => {
+			const box = {
+				s: 1 as const,
+				k: "0123456789abcdef012345",
+				n: "AAAAAAAAAAAAAAAA",
+				c: "BBBBBBBBBBBBBBBBBBBBBB",
+			};
+			expect(carriesSealedText({ title: "Clear", questions: [{ question: box, options: [{ label: "Yes" }] }] })).toBe(
+				true,
+			);
+			expect(
+				carriesSealedText({
+					title: "Clear",
+					questions: [{ question: "Clear?", header: box, options: [{ label: "Yes" }] }],
+				}),
+			).toBe(true);
+			expect(
+				carriesSealedText({
+					title: "Clear",
+					questions: [{ question: "Clear?", header: "Clear", options: [{ label: "Yes" }] }],
+				}),
+			).toBe(false);
 		});
 	});
 
