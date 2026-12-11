@@ -7,6 +7,23 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-10
+
+### Añadido
+- **Control plane de Gentle Shell Desktop y memoria Engram** (aditivo):
+  - `host.memory.query` / `host.memory.result` para consultar Engram desde el cliente móvil.
+  - `agent.control` / `agent.control.result` (modos de permisos, revisión RDD, perfiles de modelos, sesiones recientes y cancelación de subagentes) y workspaces `gsd` en `host.dirs`.
+- **Progreso OSC 7501 en resúmenes** (`AgentSummary.progress`, `0..100` entero): parseado desde `agent.statuses["rp:progress"]` sin migración SQLite, visible incluso con `redacted`.
+- **Directorio E2E en vivo (`agent.devices.update`)**: difundido a todos los agentes conectados al emparejar un dispositivo con `pubkey` (`POST /v1/pair/device`) o al revocarlo (`EntityService.revokeDevice`), junto con su fixture `down__agent.devices.update__basic.valid.json`.
+- **Sellado completo de cuestionarios (`Question`)**: `Question.question` y `Question.header` aceptan `SealedText` (igual que `Option.label`) y `carriesSealedText` inspecciona ambos campos.
+
+### Corregido
+- **Keepalive de DirectPush detrás de túneles (`single-host`)**: `parseConfig()` fija `limits.directPingMs` en `45_000` ms por defecto en perfil `single-host` (respetando overrides explícitos y manteniendo `300_000` ms en VPS/`full`) para evitar cortes silenciosos en túneles como Cloudflare (~100 s).
+- **Proyección por destinatario de `openPrompts` en `app.welcome`**: `summaries.openPrompts({ deviceId, enc1 })` elimina siempre `push[]` y redacta prompts sellados para dispositivos no destinatarios o sin `enc1`.
+
+### Compatibilidad
+- **Aditivo sobre 0.11.0**: sin migraciones SQLite nuevas; `WIRE_VERSION = 1` y compatibilidad v1 intactos.
+
 ## [0.11.0] - 2026-12-04
 
 Esta versión empaqueta trabajo de la línea de control remoto (`feat/remote-control-suite`

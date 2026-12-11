@@ -1,6 +1,6 @@
 # AGENTS.md — Rp-relay
 
-Self-hostable HTTP/WebSocket relay server and push dispatcher for RemotePi (`@j3pf/rp-relay`, v0.11.0). Connects mobile clients (`Rp-app`, Android & iOS) with desktop coding agents and `rp-host` daemons (`Rp-plugin`), either as a standalone relay or embedded in `single-host` Direct Mode.
+Self-hostable HTTP/WebSocket relay server and push dispatcher for RemotePi (`@j3pf/rp-relay`, v0.12.0). Connects mobile clients (`Rp-app`, Android & iOS) with desktop coding agents and `rp-host` daemons (`Rp-plugin`), either as a standalone relay or embedded in `single-host` Direct Mode.
 
 ## Tech Stack & Architecture
 
