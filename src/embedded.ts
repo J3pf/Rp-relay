@@ -37,7 +37,12 @@ export async function startEmbedded(opts: EmbeddedOptions): Promise<EmbeddedHand
 		{},
 	);
 	const relay = await Relay.create({ config, log: opts.log ?? createLogger(config.logLevel) });
-	await relay.start();
+	try {
+		await relay.start();
+	} catch (err) {
+		await relay.stop().catch(() => {});
+		throw err;
+	}
 
 	if (opts.publicUrl === undefined) config.publicUrl = relay.baseUrl;
 	let stopping: Promise<void> | undefined;

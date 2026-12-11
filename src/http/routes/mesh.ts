@@ -62,14 +62,23 @@ export function registerMesh(app: TypeBoxFastifyInstance, c: () => Ctx, auth: Ht
 				before = beforeNum;
 			}
 			const limit = clampedLimit(req.query.limit);
-			const fetchedRows = c().repos.comms.listConversation(a, b, before, (limit + 1) * DEDUP_OVERFETCH_FACTOR);
+			const beforeCommId = req.query.beforeCommId;
+			const fetchedRows = c().repos.comms.listConversation(
+				a,
+				b,
+				before,
+				(limit + 1) * DEDUP_OVERFETCH_FACTOR,
+				beforeCommId,
+			);
 			const deduped = deduplicateCommRows(fetchedRows);
 			const hasNextPage = deduped.length > limit;
 			const page = deduped.slice(0, limit);
 			const items = toCommViews(page, c);
+			const last = hasNextPage ? page.at(-1) : undefined;
 			return {
 				items,
-				nextBefore: hasNextPage ? (page.at(-1)?.at ?? null) : null,
+				nextBefore: last?.at ?? null,
+				...(last ? { nextBeforeCommId: last.comm_id } : {}),
 			};
 		},
 	);

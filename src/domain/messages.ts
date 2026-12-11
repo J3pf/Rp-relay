@@ -16,6 +16,7 @@ export interface SendUserMessage {
 
 const KEEP = 100;
 const MAX_DONE_AGENTS = 2_000;
+const MAX_PENDING_MESSAGES = 512;
 const MAX_CONTROL_WAITERS = 256;
 
 /** Enrutamiento de mensajes de usuario con idempotencia por `clientMsgId` (RESILIENCIA §3.2). */
@@ -54,6 +55,9 @@ export class MessageService {
 
 		const conn = hub.agents.get(m.agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
+		if (this.waiters.size >= MAX_PENDING_MESSAGES) {
+			throw new RelayError("conflict", "demasiados mensajes en curso");
+		}
 
 		for (const att of m.attachments ?? []) {
 			const blob = repos.blobs.get(att.blobId);
@@ -239,8 +243,15 @@ export class MessageService {
 	}
 
 	dispose(): void {
-		for (const w of this.waiters.values()) clearTimeout(w.timer);
-		for (const w of this.controlWaiters.values()) clearTimeout(w.timer);
+		const err = new RelayError("agent_offline", "el relay se está deteniendo");
+		for (const w of this.waiters.values()) {
+			clearTimeout(w.timer);
+			w.reject(err);
+		}
+		for (const w of this.controlWaiters.values()) {
+			clearTimeout(w.timer);
+			w.reject(err);
+		}
 		this.waiters.clear();
 		this.controlWaiters.clear();
 		this.pending.clear();

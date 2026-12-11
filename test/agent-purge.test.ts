@@ -134,14 +134,8 @@ describe("agent archived listing and purge", () => {
 			before: scopedFirst.nextBefore,
 		});
 		expect(scopedSecond.agents.map((agent) => agent.agentId)).toEqual([older.agentId]);
-		// A full page always hands back an exclusive cursor; the follow-up page proves it terminates.
-		expect(scopedSecond.nextBefore).toBe(scopedSecond.agents[0].archivedAt);
-		const scopedEnd = await archivedList(app, {
-			machineId: machine.machineId,
-			limit: 1,
-			before: scopedSecond.nextBefore,
-		});
-		expect(scopedEnd).toEqual({ agents: [], nextBefore: null });
+		// Lookahead (limit + 1) detects there are no older rows and terminates immediately without an extra empty page.
+		expect(scopedSecond.nextBefore).toBeNull();
 
 		for (const agent of [active, older, newer, otherArchived]) agent.client.close();
 		app.close();

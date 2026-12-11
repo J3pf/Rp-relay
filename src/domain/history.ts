@@ -4,6 +4,10 @@ import type { EventRow } from "../db/repos/events.js";
 
 const FRAME_BUDGET = 900_000; // por debajo del máx. de 1 MiB por frame
 const TAIL_PAGE_BYTE_BUDGET = 180_000; // ventana móvil rápida (~180 KB) cuando el cliente pagina
+const ENVELOPE_BASE_BYTES = 24;
+const EVENT_ROW_OVERHEAD_BYTES = 32;
+const DEFAULT_OLDER_LIMIT = 50;
+const MAX_OLDER_LIMIT = 200;
 
 export interface HistoryResult {
 	agentId: string;
@@ -69,6 +73,49 @@ function takeTailEntries(
 	};
 }
 
+function takeBudgetedEvents(
+	rows: Iterable<EventRow>,
+	limit: number,
+	byteBudget: number,
+): { kept: EventRow[]; eventBytes: number; overflowed: boolean; rowsBudgetExceeded: boolean } {
+	const keptDesc: EventRow[] = [];
+	let eventBytes = 0;
+	let overflowed = false;
+	let rowsBudgetExceeded = false;
+	let singleOversizeKept = false;
+	let seenRows = 0;
+	for (const row of rows) {
+		if (singleOversizeKept) {
+			rowsBudgetExceeded = true;
+			break;
+		}
+		seenRows++;
+		if (seenRows > limit) {
+			overflowed = true;
+			break;
+		}
+		const rowSize = Buffer.byteLength(row.payload, "utf8") + EVENT_ROW_OVERHEAD_BYTES;
+		if (ENVELOPE_BASE_BYTES + eventBytes + rowSize > byteBudget) {
+			if (keptDesc.length === 0 && ENVELOPE_BASE_BYTES + rowSize <= FRAME_BUDGET) {
+				keptDesc.push(row);
+				eventBytes += rowSize;
+				singleOversizeKept = true;
+				continue;
+			}
+			rowsBudgetExceeded = true;
+			break;
+		}
+		keptDesc.push(row);
+		eventBytes += rowSize;
+	}
+	keptDesc.reverse();
+	return { kept: keptDesc, eventBytes, overflowed, rowsBudgetExceeded };
+}
+
+function parseEventRows(rows: EventRow[]): { seq: number; ts: number; e: unknown }[] {
+	return rows.map((r) => ({ seq: r.seq, ts: r.ts, e: JSON.parse(r.payload) as unknown }));
+}
+
 /** Construye la respuesta de `agent.subscribe` (PLAN-RELAY §5.4) y páginas previas bajo demanda. */
 export class HistoryService {
 	constructor(private c: () => Ctx) {}
@@ -100,57 +147,31 @@ export class HistoryService {
 				sinceSeq >= latestSeq);
 		const from = canResume ? sinceSeq! : snapMeta ? snapMeta.seq : 0;
 
-		const keptDesc: EventRow[] = [];
-		let eventBytes = 0;
-		let overflowed = false;
-		let rowsBudgetExceeded = false;
-		let singleOversizeKept = false;
-		let seenRows = 0;
-		for (const row of repos.events.iterateLatest(agentId, cur, from, limit + 1)) {
-			if (singleOversizeKept) {
-				rowsBudgetExceeded = true;
-				break;
-			}
-			seenRows++;
-			if (seenRows > limit) {
-				overflowed = true;
-				break;
-			}
-			const rowSize = Buffer.byteLength(row.payload, "utf8") + 32;
-			if (24 + eventBytes + rowSize > byteBudget) {
-				if (keptDesc.length === 0 && 24 + rowSize <= FRAME_BUDGET) {
-					keptDesc.push(row);
-					eventBytes += rowSize;
-					singleOversizeKept = true;
-					continue;
-				}
-				rowsBudgetExceeded = true;
-				break;
-			}
-			keptDesc.push(row);
-			eventBytes += rowSize;
-		}
-		keptDesc.reverse();
+		const { kept, eventBytes, overflowed, rowsBudgetExceeded } = takeBudgetedEvents(
+			repos.events.iterateLatest(agentId, cur, from, limit + 1),
+			limit,
+			byteBudget,
+		);
 
 		let entries: Entry[] = [];
 		let truncated =
 			Boolean(snapMeta && !canResume && (snapMeta.truncated || snapPruned)) || overflowed || rowsBudgetExceeded;
 		let hasMoreOlder = overflowed || rowsBudgetExceeded;
-		let oldestSeq: number | null = keptDesc.length > 0 ? keptDesc[0]!.seq : null;
+		let oldestSeq: number | null = kept.length > 0 ? kept[0]!.seq : null;
 		let oldestEntryIndex: number | null = null;
 
 		if (!canResume && snapMeta !== null && !overflowed && !rowsBudgetExceeded) {
 			const snap = repos.events.snapshot(agentId, cur);
 			if (snap) {
 				const rawEntries = snap.payload.entries as Entry[];
-				const remainingSlots = paginated ? Math.max(0, limit - keptDesc.length) : rawEntries.length;
+				const remainingSlots = paginated ? Math.max(0, limit - kept.length) : rawEntries.length;
 				const { entries: picked, entryStart } = takeTailEntries(
 					rawEntries,
 					rawEntries.length,
 					remainingSlots,
-					24 + eventBytes,
+					ENVELOPE_BASE_BYTES + eventBytes,
 					byteBudget,
-					keptDesc.length === 0,
+					kept.length === 0,
 				);
 				entries = picked;
 				if (entryStart > 0) {
@@ -170,7 +191,7 @@ export class HistoryService {
 			}
 		}
 
-		const events = keptDesc.map((r) => ({ seq: r.seq, ts: r.ts, e: JSON.parse(r.payload) as unknown }));
+		const events = parseEventRows(kept);
 		const out: HistoryResult = {
 			agentId,
 			epoch: cur,
@@ -202,51 +223,25 @@ export class HistoryService {
 			};
 		}
 
-		const limit = Math.min(Math.max(1, opts.limit ?? 50), 200);
+		const limit = Math.min(Math.max(1, opts.limit ?? DEFAULT_OLDER_LIMIT), MAX_OLDER_LIMIT);
 		const byteBudget = Math.min(FRAME_BUDGET, TAIL_PAGE_BYTE_BUDGET);
 		const snapMeta = repos.events.snapshotMeta(agentId, cur);
 		const snapSeq = snapMeta ? snapMeta.seq : 0;
 
 		if (opts.beforeSeq !== undefined && opts.beforeSeq !== null) {
-			const keptDesc: EventRow[] = [];
-			let eventBytes = 0;
-			let overflowed = false;
-			let rowsBudgetExceeded = false;
-			let singleOversizeKept = false;
-			let seenRows = 0;
-			for (const row of repos.events.iterateBefore(agentId, cur, snapSeq, opts.beforeSeq, limit + 1)) {
-				if (singleOversizeKept) {
-					rowsBudgetExceeded = true;
-					break;
-				}
-				seenRows++;
-				if (seenRows > limit) {
-					overflowed = true;
-					break;
-				}
-				const rowSize = Buffer.byteLength(row.payload, "utf8") + 32;
-				if (24 + eventBytes + rowSize > byteBudget) {
-					if (keptDesc.length === 0 && 24 + rowSize <= FRAME_BUDGET) {
-						keptDesc.push(row);
-						eventBytes += rowSize;
-						singleOversizeKept = true;
-						continue;
-					}
-					rowsBudgetExceeded = true;
-					break;
-				}
-				keptDesc.push(row);
-				eventBytes += rowSize;
-			}
-			keptDesc.reverse();
+			const { kept, eventBytes, overflowed, rowsBudgetExceeded } = takeBudgetedEvents(
+				repos.events.iterateBefore(agentId, cur, snapSeq, opts.beforeSeq, limit + 1),
+				limit,
+				byteBudget,
+			);
 
 			if (overflowed || rowsBudgetExceeded) {
-				const nextOldestSeq = keptDesc.length > 0 ? keptDesc[0]!.seq : null;
+				const nextOldestSeq = kept.length > 0 ? kept[0]!.seq : null;
 				return {
 					agentId,
 					epoch: cur,
 					entries: [],
-					events: keptDesc.map((r) => ({ seq: r.seq, ts: r.ts, e: JSON.parse(r.payload) as unknown })),
+					events: parseEventRows(kept),
 					hasMoreOlder: nextOldestSeq !== null,
 					oldestSeq: nextOldestSeq,
 					oldestEntryIndex: null,
@@ -260,14 +255,14 @@ export class HistoryService {
 				const snap = repos.events.snapshot(agentId, cur);
 				if (snap) {
 					const rawEntries = snap.payload.entries as Entry[];
-					const remainingSlots = Math.max(0, limit - keptDesc.length);
+					const remainingSlots = Math.max(0, limit - kept.length);
 					const { entries: picked, entryStart } = takeTailEntries(
 						rawEntries,
 						rawEntries.length,
 						remainingSlots,
-						24 + eventBytes,
+						ENVELOPE_BASE_BYTES + eventBytes,
 						byteBudget,
-						keptDesc.length === 0,
+						kept.length === 0,
 					);
 					entries = picked;
 					hasMoreOlder = entryStart > 0;
@@ -279,7 +274,7 @@ export class HistoryService {
 				agentId,
 				epoch: cur,
 				entries,
-				events: keptDesc.map((r) => ({ seq: r.seq, ts: r.ts, e: JSON.parse(r.payload) as unknown })),
+				events: parseEventRows(kept),
 				hasMoreOlder,
 				oldestSeq: null,
 				oldestEntryIndex,
@@ -301,7 +296,14 @@ export class HistoryService {
 			}
 			const rawEntries = snap.payload.entries as Entry[];
 			const endExclusive = Math.min(opts.beforeEntryIndex, rawEntries.length);
-			const { entries, entryStart } = takeTailEntries(rawEntries, endExclusive, limit, 24, byteBudget, true);
+			const { entries, entryStart } = takeTailEntries(
+				rawEntries,
+				endExclusive,
+				limit,
+				ENVELOPE_BASE_BYTES,
+				byteBudget,
+				true,
+			);
 			return {
 				agentId,
 				epoch: cur,

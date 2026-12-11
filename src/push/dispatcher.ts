@@ -1,15 +1,23 @@
-import { carriesSealedText, envelope, type NotifyCategory, type PushPromptBody } from "@j3pf/rp-protocol";
+import {
+	carriesSealedText,
+	envelope,
+	isSealed,
+	type NotifyCategory,
+	type PushKind,
+	type PushPromptBody,
+} from "@j3pf/rp-protocol";
 import type { Logger } from "pino";
 import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
 import type { DeviceRow, PromptRow } from "../db/repos/index.js";
+import { withoutSealedContent } from "../domain/summaries.js";
 import { HOUR, MINUTE } from "../util/time.js";
 import { APNS_BAD_TOKEN, type ApnsSender, BAD_DEVICE_TOKEN, fitApnsCollapseId } from "./apns.js";
 import { encryptPush } from "./crypto.js";
 import { FCM_UNREGISTERED, type FcmSender } from "./fcm.js";
 import { parsePrefs, type QuietHours, shouldNotify } from "./prefs.js";
 
-export type PushKindName = "prompt" | "cancel" | "settled" | "error" | "terminal_wait" | "test";
+export type PushKindName = PushKind;
 
 export interface PushTarget {
 	machineId: string;
@@ -31,10 +39,19 @@ const TTL_PROMPT = HOUR;
 const TTL_OTHER = 10 * MINUTE;
 const MAX_BODY_BYTES = 3000;
 const APNS_MAX_BODY_BYTES = 2900;
-const DEFAULT_PUSH_RETRY_DELAY_MS = 100;
+const DEFAULT_PUSH_RETRY_DELAY_MS = 250;
 const MAX_TRACKED_PROMPTS = 10_000;
 const PUSH_ID_PLACEHOLDER = "0".repeat(26);
-const FIT_BODY_CLIP_PRIORITY = ["detail", "preview", "agentLabel", "machineContext", "machineName"] as const;
+const FIT_BODY_CLIP_PRIORITY = [
+	"message",
+	"title",
+	"detail",
+	"preview",
+	"options",
+	"agentLabel",
+	"machineContext",
+	"machineName",
+] as const;
 const FIT_BODY_DROP_PRIORITY = [
 	"detail",
 	"preview",
@@ -46,23 +63,40 @@ const FIT_BODY_DROP_PRIORITY = [
 	"options",
 ] as const;
 const FIT_BODY_REQUIRED_KEYS = new Set(["promptId", "agentId", "pushId", "machineId", "kind", "category"]);
+const FIT_BODY_PROTECTED_KEYS = new Set([...FIT_BODY_REQUIRED_KEYS, "danger"]);
+const RETRYABLE_TRANSPORT_CODES = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED"]);
+const RETRYABLE_FCM_CODES = new Set([
+	"messaging/internal-error",
+	"messaging/server-unavailable",
+	"messaging/timeout",
+	"messaging/quota-exceeded",
+	"messaging/message-rate-exceeded",
+	"app/network-error",
+	"app/network-timeout",
+]);
 
 export interface PushDispatcherOptions {
 	retryDelayMs?: number;
 }
 
 function isRetryableApnsError(err: { code?: string; status?: number }): boolean {
-	if (err.code === "apns/timeout" || err.code === "apns/stream-closed") return true;
+	const code = err.code ?? "";
+	if (
+		code === "apns/timeout" ||
+		code === "apns/stream-closed" ||
+		code === "apns/session-error" ||
+		RETRYABLE_TRANSPORT_CODES.has(code) ||
+		code.startsWith("ERR_HTTP2_")
+	) {
+		return true;
+	}
 	const status = err.status ?? 0;
 	return status === 429 || status >= 500;
 }
 
 function isRetryableFcmError(err: { code?: string; status?: number }): boolean {
-	if (
-		err.code === "messaging/internal-error" ||
-		err.code === "messaging/server-unavailable" ||
-		err.code === "messaging/timeout"
-	) {
+	const code = err.code ?? "";
+	if (RETRYABLE_FCM_CODES.has(code) || RETRYABLE_TRANSPORT_CODES.has(code)) {
 		return true;
 	}
 	const status = err.status ?? 0;
@@ -111,19 +145,24 @@ function applyLegacyTrim(out: Record<string, unknown>, maxBytes: number): void {
 	if (serializedBytes(out) > maxBytes && typeof out.title === "string") out.title = `${out.title.slice(0, 120)}…`;
 }
 
-function collectStringRefs(value: unknown, set: (next: unknown) => void, refs: StringRef[]): void {
+function collectStringRefs(value: unknown, set: (next: unknown) => void, refs: StringRef[], inOption = false): void {
 	if (typeof value === "string") {
 		refs.push({ get: () => value, set: (next) => set(next) });
 	} else if (Array.isArray(value)) {
 		for (let index = 0; index < value.length; index++) {
-			collectStringRefs(value[index], (next) => (value[index] = next), refs);
+			collectStringRefs(value[index], (next) => (value[index] = next), refs, inOption);
 		}
 	} else if (value && typeof value === "object") {
-		for (const key of Object.keys(value).sort()) {
+		if (isSealed(value)) return;
+		const keys = Object.keys(value).sort();
+		const orderedKeys = inOption && keys.includes("label") ? ["label", ...keys.filter((k) => k !== "label")] : keys;
+		for (const key of orderedKeys) {
+			if (inOption && key === "id") continue;
 			collectStringRefs(
 				(value as Record<string, unknown>)[key],
 				(next) => ((value as Record<string, unknown>)[key] = next),
 				refs,
+				false,
 			);
 		}
 	}
@@ -152,8 +191,9 @@ function clipBodyStrings(out: Record<string, unknown>, maxBytes: number): void {
 	const clipOrder = [...FIT_BODY_CLIP_PRIORITY, ...Object.keys(out).sort()];
 	for (const key of new Set(clipOrder)) {
 		if (serializedBytes(out) <= maxBytes) break;
+		if (!(key in out) || FIT_BODY_PROTECTED_KEYS.has(key)) continue;
 		const refs: StringRef[] = [];
-		collectStringRefs(out[key], (next) => (out[key] = next), refs);
+		collectStringRefs(out[key], (next) => (out[key] = next), refs, key === "options");
 		for (const ref of refs) {
 			if (serializedBytes(out) <= maxBytes) break;
 			clipStringRefToBudget(out, ref, maxBytes);
@@ -173,9 +213,10 @@ function dropOverflowFields(out: Record<string, unknown>, maxBytes: number): voi
 }
 
 /**
- * Fits the serialized body to its channel budget. Preserve the legacy trim order (message, options, title), then
- * clip remaining strings in fixed order (detail, preview, agentLabel, machineContext, machineName, then sorted keys);
- * if structured fields still overflow, drop optional fields in that same fixed order before any remaining keys.
+ * Fits the serialized body to its channel budget. Preserves the legacy trim order (message, options, title), then
+ * clips remaining non-protected strings in priority order (message, title, detail, preview, options[].label,
+ * agentLabel, machineContext, machineName, then sorted keys) without mutating required routing/schema fields or
+ * `Sealed` ciphertexts; if structured fields still overflow, drops optional fields before any remaining keys.
  */
 export function fitBody<T extends Record<string, unknown>>(body: T, maxBytes = MAX_BODY_BYTES): T {
 	const out: Record<string, unknown> = { ...body };
@@ -189,11 +230,6 @@ export function fitBody<T extends Record<string, unknown>>(body: T, maxBytes = M
 		dropOverflowFields(cloned, maxBytes);
 	}
 	return cloned as T;
-}
-
-/** Forma sin contenido (PROTOCOLO-V2 §11): identidad y nada más, para quien no puede abrir el contenido. */
-function withoutPromptContent(body: Record<string, unknown>): Record<string, unknown> {
-	return { ...body, title: body.agentLabel ?? "", message: null, options: [], questions: null, redacted: true };
 }
 
 function wrapApnsPayload(enc: { n: string; c: string }, kind: PushKindName) {
@@ -216,6 +252,7 @@ export class PushDispatcher {
 	private fcm: FcmSender | null;
 	private apns: ApnsSender | null;
 	private retryDelayMs: number;
+	private closed = false;
 	private deliveredPromptDevices = new Map<string, Set<string>>();
 
 	constructor(
@@ -240,6 +277,7 @@ export class PushDispatcher {
 		return this.apns !== null;
 	}
 	close(): void {
+		this.closed = true;
 		this.deliveredPromptDevices.clear();
 		this.apns?.close?.();
 	}
@@ -400,6 +438,7 @@ export class PushDispatcher {
 		opts: { exclude?: string; only?: string[] } = {},
 	): Promise<PushResult[]> {
 		const { repos, hub } = this.c();
+		if (this.closed || !repos.db.open) return [];
 		const now = Date.now();
 		const machine = target ? repos.machines.get(target.machineId) : undefined;
 		let quiet: QuietHours | null = null;
@@ -459,12 +498,12 @@ export class PushDispatcher {
 		const full: Record<string, unknown> = sealed
 			? { pushId, enc: sealed }
 			: opaque
-				? withoutPromptContent({ ...preFitted, pushId })
+				? withoutSealedContent({ ...preFitted, pushId })
 				: { ...preFitted, pushId };
 		const res: PushResult = { deviceId: d.id, direct: "off", fcm: "off", apns: "off" };
 		const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;
 
-		if (d.direct_enabled) {
+		if (d.direct_enabled && !this.closed && repos.db.open) {
 			repos.outbox.insert({
 				push_id: pushId,
 				device_id: d.id,
@@ -501,7 +540,7 @@ export class PushDispatcher {
 				const err = e as { code?: string; status?: number; message?: string };
 				res.error = err.message;
 				if (err.code === FCM_UNREGISTERED) {
-					repos.devices.clearFcm(d.id);
+					if (!this.closed && repos.db.open) repos.devices.clearFcm(d.id);
 					this.log.info({ deviceId: d.id }, "token FCM no registrado: eliminado");
 				} else {
 					this.log.warn(
@@ -524,7 +563,7 @@ export class PushDispatcher {
 					? { pushId, enc: sealed }
 					: preFittedApns
 						? opaque
-							? withoutPromptContent({ ...preFittedApns, pushId })
+							? withoutSealedContent({ ...preFittedApns, pushId })
 							: { ...preFittedApns, pushId }
 						: full;
 				const apnsMsg = {
@@ -547,7 +586,7 @@ export class PushDispatcher {
 				const err = e as { code?: string; status?: number; message?: string };
 				res.error ??= err.message;
 				if (err.code === APNS_BAD_TOKEN || err.code === BAD_DEVICE_TOKEN || err.status === 410) {
-					repos.devices.clearApns(d.id);
+					if (!this.closed && repos.db.open) repos.devices.clearApns(d.id);
 					this.log.info({ deviceId: d.id, status: err.status }, "token APNs no registrado: eliminado");
 				} else {
 					this.log.warn(
@@ -560,10 +599,6 @@ export class PushDispatcher {
 		return res;
 	}
 
-	/**
-	 * Cuerpo de push que la máquina ya selló para este dispositivo (PROTOCOLO-V2 §10).
-	 * Si no hay uno, el llamante construye el cuerpo v1 en claro.
-	 */
 	/** ¿El contenido del prompt (`title`/`message`/etiquetas) viaja sellado? Entonces ningún envío en claro lo lleva. */
 	private promptContentIsSealed(promptId: string): boolean {
 		const row = this.c().repos.prompts.get(promptId);
@@ -576,6 +611,10 @@ export class PushDispatcher {
 		}
 	}
 
+	/**
+	 * Cuerpo de push que la máquina ya selló para este dispositivo (PROTOCOLO-V2 §10).
+	 * Si no hay uno, el llamante construye el cuerpo v1 en claro.
+	 */
 	private sealedPromptBody(promptId: string, deviceId: string): unknown | null {
 		const row = this.c().repos.prompts.get(promptId);
 		if (!row) return null;

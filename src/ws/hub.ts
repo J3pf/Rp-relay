@@ -157,25 +157,34 @@ export class Hub {
 		return conn.sendSerialized ? conn.sendSerialized(raw) : false;
 	}
 
+	/** Sends a single serialized envelope to an iterable of app connections with backpressure handling. */
+	sendApps(conns: Iterable<AppConn>, env: Envelope, droppable = false): number {
+		let n = 0;
+		let raw: string | undefined;
+		for (const c of conns) {
+			if (c.sendSerialized) {
+				raw ??= JSON.stringify(env);
+				if (this.sendAppSerialized(c, raw, droppable)) n++;
+			} else if (this.sendApp(c, env, droppable)) {
+				n++;
+			}
+		}
+		return n;
+	}
+
 	broadcastApps(
 		env: Envelope,
 		opts: { mode?: AppMode; screenOn?: boolean; droppable?: boolean; filter?: (c: AppConn) => boolean } = {},
 	): number {
-		let n = 0;
-		let raw: string | undefined;
+		const matched: AppConn[] = [];
 		for (const c of this.apps) {
 			if (!c.ready) continue;
 			if (opts.mode && c.mode !== opts.mode) continue;
 			if (opts.screenOn !== undefined && (c.screenOn !== false) !== opts.screenOn) continue;
 			if (opts.filter && !opts.filter(c)) continue;
-			if (c.sendSerialized) {
-				raw ??= JSON.stringify(env);
-				if (this.sendAppSerialized(c, raw, opts.droppable)) n++;
-			} else if (this.sendApp(c, env, opts.droppable)) {
-				n++;
-			}
+			matched.push(c);
 		}
-		return n;
+		return this.sendApps(matched, env, opts.droppable);
 	}
 
 	/** Corta todo lo de una PC (revocación): agentes, host. */

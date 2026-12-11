@@ -13,7 +13,7 @@ import {
 	UserMessageAck,
 	UserMessageBody,
 } from "./common.js";
-import { Caps } from "./e2e.js";
+import { Caps, PubKey } from "./e2e.js";
 
 // ---- Plugin → Relay (PROTOCOLO §4) ----
 
@@ -77,7 +77,7 @@ export const AgentClosed = Type.Object({ reason: Type.Literal("pane_closed") });
 
 export const AgentDeviceEntry = Type.Object({
 	deviceId: Id,
-	pubkey: Type.String(),
+	pubkey: PubKey,
 	caps: Type.Optional(Caps),
 });
 export type AgentDeviceEntry = Static<typeof AgentDeviceEntry>;
@@ -140,9 +140,7 @@ export type GentleProfileMode = Static<typeof GentleProfileMode>;
 export const GentleSessionsScope = Type.Union([Type.Literal("project"), Type.Literal("all")]);
 export type GentleSessionsScope = Static<typeof GentleSessionsScope>;
 
-export const AgentControlRequest = Type.Object({
-	reqId: Id,
-	deviceId: Id,
+export const AgentControlPayload = Type.Object({
 	action: AgentControlAction,
 	mode: Type.Optional(GentlePermissionMode),
 	enabled: Type.Optional(Type.Boolean()),
@@ -154,6 +152,15 @@ export const AgentControlRequest = Type.Object({
 	sessionScope: Type.Optional(GentleSessionsScope),
 	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 });
+export type AgentControlPayload = Static<typeof AgentControlPayload>;
+
+export const AgentControlRequest = Type.Composite([
+	Type.Object({
+		reqId: Id,
+		deviceId: Id,
+	}),
+	AgentControlPayload,
+]);
 export type AgentControlRequest = Static<typeof AgentControlRequest>;
 
 export const GentlePermissionsState = Type.Object({

@@ -25,12 +25,13 @@ import { ulid } from "ulid";
 import type { WebSocket } from "ws";
 import type { Ctx } from "../context.js";
 import type { DeviceRow } from "../db/repos/index.js";
+import { APP_HOST_RPC_TYPES } from "../domain/hosts.js";
+import { toDirectAgentSummary } from "../domain/summaries.js";
 import { RelayError } from "../util/errors.js";
 import { MINUTE } from "../util/time.js";
 import { type AppConn, bindWsGateway, startHeartbeat, validateGatewayEnvelope, WsConn } from "./conn.js";
 
 const TOUCH_EVERY_MS = 5 * MINUTE;
-const DIRECT_PING_INTERVAL_MS = 5 * MINUTE;
 
 class WsAppConn extends WsConn implements AppConn {
 	readonly id = ulid();
@@ -163,10 +164,7 @@ export class AppSession {
 					const active = summaries
 						.allAgents()
 						.filter((a) => a.online || a.openPromptCount > 0)
-						.map((a) => {
-							const isWorking = a.status === "working" || a.status === "compacting";
-							return { ...a, lastMessagePreview: isWorking ? a.lastMessagePreview : null };
-						});
+						.map(toDirectAgentSummary);
 					if (active.length > 0) {
 						this.conn.send(envelope("agents.update", { upsert: active, remove: [] }));
 					}
@@ -290,32 +288,23 @@ export class AppSession {
 				dispatcher.ackDirect(this.device.id, d.pushId);
 				return;
 			}
-			case "host.list_dirs":
-			case "host.herdr_layout":
-			case "host.spawn":
-			case "host.kill":
-			case "host.git_diff":
-			case "host.git_discard":
-			case "host.file_export":
-			case "host.files.list":
-			case "host.file.read":
-			case "host.term.snapshot":
-			case "host.term.input":
-			case "host.worktree.remove":
-			case "host.memory.query":
-				hosts.forward(this.conn, env);
-				return;
 			case "host.preview.open": {
 				const d = env.d as Static<typeof HostPreviewOpen>;
 				const opened = this.c().preview.open(this.device.id, d);
 				this.reply(env, "host.preview.opened", opened);
 				return;
 			}
+			default:
+				if (APP_HOST_RPC_TYPES.has(env.t)) {
+					hosts.forward(this.conn, env);
+				}
+				return;
 		}
 	}
 
 	onClose(): void {
 		this.c().prompts.removeApp(this.conn);
+		this.c().hosts.removeApp(this.conn);
 		this.c().hub.removeApp(this.conn);
 	}
 }
@@ -335,7 +324,7 @@ export function handleAppSocket(
 	startHeartbeat(socket, {
 		...(mode === "direct"
 			? {
-					pingMs: config.limits.directPingMs ?? DIRECT_PING_INTERVAL_MS,
+					pingMs: config.limits.directPingMs,
 					pongMs: config.limits.directPongTimeoutMs,
 				}
 			: {}),

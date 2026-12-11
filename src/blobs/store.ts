@@ -91,6 +91,15 @@ export class BlobStore {
 		const declaredMime = sanitizeMime(meta.mime);
 		const max = this.limits.blobMaxBytes;
 		const totalMax = this.limits.blobTotalMaxBytes ?? 1_073_741_824;
+		let activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+		if (activeBytes + this.inFlightBytes + max > totalMax) {
+			await this.gc();
+			activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+		}
+		if (activeBytes + this.inFlightBytes > totalMax) {
+			stream.destroy();
+			throw new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`);
+		}
 		const onData = (chunk: Buffer) => {
 			size += chunk.length;
 			accounted += chunk.length;
@@ -110,7 +119,7 @@ export class BlobStore {
 				}
 			}
 			if (size > max) stream.destroy(new RelayError("too_large", `el archivo supera ${max} bytes`));
-			else if (size > totalMax)
+			else if (activeBytes + this.inFlightBytes > totalMax)
 				stream.destroy(new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`));
 		};
 		stream.on("data", onData);

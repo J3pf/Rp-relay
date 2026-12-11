@@ -88,6 +88,13 @@ export function effectiveTrustProxy(config: Pick<Config, "listen" | "trustProxy"
 	return isLocalHost ? "127.0.0.1, ::1" : false;
 }
 
+function parseBool(raw: string): boolean | undefined {
+	const lower = raw.trim().toLowerCase();
+	if (lower === "true" || lower === "1") return true;
+	if (lower === "false" || lower === "0") return false;
+	return undefined;
+}
+
 function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	const c: Json = structuredClone(raw);
 	c.listen ??= {};
@@ -111,7 +118,27 @@ function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	if (env.RP_TLS_CERT && env.RP_TLS_KEY) c.tls = { cert: env.RP_TLS_CERT, key: env.RP_TLS_KEY };
 	if (env.RP_ACME_DOMAIN && env.RP_ACME_EMAIL)
 		c.tls = { acme: { domain: env.RP_ACME_DOMAIN, email: env.RP_ACME_EMAIL } };
+	c.backup ??= {};
+	if (env.RP_BACKUP_ENABLED !== undefined) {
+		const parsed = parseBool(env.RP_BACKUP_ENABLED);
+		if (parsed !== undefined) c.backup.enabled = parsed;
+	}
+	if (env.RP_BACKUP_INTERVAL_MINUTES) c.backup.intervalMinutes = Number(env.RP_BACKUP_INTERVAL_MINUTES);
+	if (env.RP_BACKUP_KEEP_DAYS) c.backup.keepDays = Number(env.RP_BACKUP_KEEP_DAYS);
 	c.limits ??= {};
+	if (env.RP_BLOB_MAX_BYTES) c.limits.blobMaxBytes = Number(env.RP_BLOB_MAX_BYTES);
+	if (env.RP_BLOB_TOTAL_MAX_BYTES) c.limits.blobTotalMaxBytes = Number(env.RP_BLOB_TOTAL_MAX_BYTES);
+	if (env.RP_BLOB_TTL_DAYS) c.limits.blobTtlDays = Number(env.RP_BLOB_TTL_DAYS);
+	if (env.RP_EVENT_RETENTION_DAYS) c.limits.eventRetentionDays = Number(env.RP_EVENT_RETENTION_DAYS);
+	if (env.RP_EVENTS_PER_AGENT) c.limits.eventsPerAgent = Number(env.RP_EVENTS_PER_AGENT);
+	if (env.RP_OFFLINE_AGENT_RETENTION_DAYS)
+		c.limits.offlineAgentRetentionDays = Number(env.RP_OFFLINE_AGENT_RETENTION_DAYS);
+	if (env.RP_PROMPT_RETENTION_DAYS) c.limits.promptRetentionDays = Number(env.RP_PROMPT_RETENTION_DAYS);
+	if (env.RP_PROMPT_GRACE_SECONDS) c.limits.promptGraceSeconds = Number(env.RP_PROMPT_GRACE_SECONDS);
+	if (env.RP_USER_MESSAGE_TIMEOUT_MS) c.limits.userMessageTimeoutMs = Number(env.RP_USER_MESSAGE_TIMEOUT_MS);
+	if (env.RP_MAX_BUFFERED_BYTES) c.limits.maxBufferedBytes = Number(env.RP_MAX_BUFFERED_BYTES);
+	if (env.RP_HARD_BUFFERED_BYTES) c.limits.hardBufferedBytes = Number(env.RP_HARD_BUFFERED_BYTES);
+	if (env.RP_PAIR_ATTEMPTS_PER_MINUTE) c.limits.pairAttemptsPerMinute = Number(env.RP_PAIR_ATTEMPTS_PER_MINUTE);
 	if (env.RP_DIRECT_PING_MS) c.limits.directPingMs = Number(env.RP_DIRECT_PING_MS);
 	return c;
 }

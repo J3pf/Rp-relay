@@ -38,20 +38,12 @@ export async function pair(argv: string[]): Promise<void> {
 		const url = config.publicUrl.replace(/\/$/, "");
 		// Salida legible por máquina (la usa el modo directo del plugin para pintar el QR con extras v2).
 		if (values.json) {
-			const payload =
-				kind === "device"
-					? {
-							code,
-							uri: `rp://pair?u=${encodeURIComponent(url)}&c=${code}`,
-							expiresAt: new Date(expiresAt).toISOString(),
-							relayUrl: url,
-						}
-					: {
-							code,
-							uri: `rp://pair?u=${encodeURIComponent(url)}&c=${code}`,
-							expiresAt: new Date(expiresAt).toISOString(),
-							relayUrl: url,
-						};
+			const payload = {
+				code,
+				uri: `rp://pair?u=${encodeURIComponent(url)}&c=${code}`,
+				expiresAt: new Date(expiresAt).toISOString(),
+				relayUrl: url,
+			};
 			console.log(JSON.stringify(payload));
 			return;
 		}

@@ -187,6 +187,10 @@ export class LongPollRegistry {
 					rejected++;
 					continue;
 				}
+				if (!this.sessions.has(agentId) && this.sessions.size >= this.c().config.limits.maxWsTotal) {
+					rejected++;
+					continue;
+				}
 				const conn = new LongPollConn(machine.id, this.c().config.limits.hardBufferedBytes);
 				const session = new AgentSession(this.c, conn, machine);
 				const next = { session, conn };

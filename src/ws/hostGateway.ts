@@ -28,7 +28,7 @@ export function handleHostSocket(c: () => Ctx, socket: WebSocket, machine: Machi
 	const { log, hosts } = c();
 	startHeartbeat(socket);
 
-	const handle = (env: Envelope) => {
+	const handle = (env: Envelope, frameBytes?: number) => {
 		if (
 			validateGatewayEnvelope({
 				conn,
@@ -39,6 +39,7 @@ export function handleHostSocket(c: () => Ctx, socket: WebSocket, machine: Machi
 				log,
 				logContext: { machineId: machine.id },
 				logMessage: "host → relay",
+				frameBytes,
 			}) !== "ok"
 		) {
 			return;
@@ -75,9 +76,9 @@ export function handleHostSocket(c: () => Ctx, socket: WebSocket, machine: Machi
 		conn,
 		helloTimeoutMs: c().config.limits.helloTimeoutMs,
 		isReady: () => conn.ready,
-		onEnvelope: (env) => {
+		onEnvelope: (env, frameBytes) => {
 			try {
-				handle(env);
+				handle(env, frameBytes);
 			} catch (e) {
 				log.error({ err: (e as Error).message, t: env.t }, "error procesando mensaje del host");
 				conn.send(errorEnvelope(ErrorCode.Internal, "error interno", env.id));

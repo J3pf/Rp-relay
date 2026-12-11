@@ -16,8 +16,10 @@ export class FcmError extends Error {
 	constructor(
 		readonly code: string,
 		message: string,
+		readonly status?: number,
 	) {
 		super(message);
+		this.name = "FcmError";
 	}
 }
 
@@ -44,13 +46,18 @@ export async function createFirebaseSender(serviceAccountFile: string, log: Logg
 	return {
 		async send(msg) {
 			let timer: NodeJS.Timeout | undefined;
+			const sendPromise: Promise<unknown> = Promise.resolve().then(() =>
+				messaging.send({
+					token: msg.token,
+					data: msg.data,
+					android: { priority: msg.android.priority, ttl: msg.android.ttl, collapseKey: msg.android.collapseKey },
+				}),
+			);
+			// Prevent unhandled rejection if the underlying SDK call settles after timeout.
+			sendPromise.catch(() => {});
 			try {
 				await Promise.race([
-					messaging.send({
-						token: msg.token,
-						data: msg.data,
-						android: { priority: msg.android.priority, ttl: msg.android.ttl, collapseKey: msg.android.collapseKey },
-					}),
+					sendPromise,
 					new Promise<never>((_, reject) => {
 						timer = setTimeout(
 							() => reject({ code: "messaging/timeout", message: "timeout al enviar FCM" }),
@@ -60,8 +67,15 @@ export async function createFirebaseSender(serviceAccountFile: string, log: Logg
 					}),
 				]);
 			} catch (e) {
-				const err = e as { code?: string; message?: string };
-				throw new FcmError(err.code ?? "messaging/unknown", err.message ?? "error FCM");
+				const err = e as {
+					code?: string;
+					message?: string;
+					status?: number;
+					statusCode?: number;
+					errorInfo?: { status?: number };
+				};
+				const status = err.status ?? err.statusCode ?? err.errorInfo?.status;
+				throw new FcmError(err.code ?? "messaging/unknown", err.message ?? "error FCM", status);
 			} finally {
 				if (timer) clearTimeout(timer);
 			}

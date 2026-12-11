@@ -167,7 +167,8 @@ describe("CommsRepo", () => {
 			capRepos.comms.upsert(comm({ comm_id: `cap-${i}`, at: capNow - 20_001 + i, peer_agent_id: null }));
 		}
 		expect(capRepos.comms.prune(7, 20_000, capNow)).toBe(1);
-		expect(capRepos.comms.listSince(capNow - DAY)).toHaveLength(20_000);
+		expect(capRepos.comms.listSince(capNow - DAY)).toHaveLength(5_000);
+		expect(capRepos.comms.listSince(capNow - DAY, null, 25_000)).toHaveLength(20_000);
 		expect(capRepos.comms.get("agent-a", "cap-0")).toBeUndefined();
 	});
 });

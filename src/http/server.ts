@@ -82,7 +82,18 @@ export async function buildHttp(o: BuildHttpOptions): Promise<TypeBoxFastifyInst
 		},
 		allowList: (req) => {
 			if (req.url !== "/healthz") return false;
-			return isLoopbackAddress(req.raw.socket?.remoteAddress);
+			const h = req.headers;
+			if (
+				h["x-forwarded-for"] !== undefined ||
+				h.forwarded !== undefined ||
+				h["x-real-ip"] !== undefined ||
+				h["cf-connecting-ip"] !== undefined ||
+				h["true-client-ip"] !== undefined
+			) {
+				return false;
+			}
+			const clientIp = behindProxy ? req.ip : req.raw.socket?.remoteAddress;
+			return isLoopbackAddress(clientIp);
 		},
 	});
 	await app.register(multipart, { limits: { fileSize: config.limits.blobMaxBytes + 1, files: 1, fields: 5 } });

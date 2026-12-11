@@ -136,4 +136,30 @@ describe("progress propagation via agent.statuses", () => {
 		agent.client.close();
 		app.close();
 	});
+
+	it("propagates progress-only updates to /ws/app?mode=direct subscribers (W-04)", async () => {
+		t.relay.ctx.publisher.setDirectCosmeticMs(10);
+		const device = await pairDevice(t);
+		const machine = await pairMachine(t);
+		const { client: direct } = await connectApp(t, device, "direct");
+		const agent = await connectAgent(t, machine, "sess-direct-progress");
+		await direct.next((env) => env.t === "agents.update" && Boolean(findUpsert(env.d, agent.agentId)));
+
+		agent.client.send("agent.statuses", { items: { "rp:progress": "35" } });
+		const first = await direct.next((env) => {
+			if (env.t !== "agents.update") return false;
+			return findUpsert(env.d, agent.agentId)?.progress === 35;
+		});
+		expect(findUpsert(first.d, agent.agentId)?.progress).toBe(35);
+
+		agent.client.send("agent.statuses", { items: { "rp:progress": "80" } });
+		const second = await direct.next((env) => {
+			if (env.t !== "agents.update") return false;
+			return findUpsert(env.d, agent.agentId)?.progress === 80;
+		});
+		expect(findUpsert(second.d, agent.agentId)?.progress).toBe(80);
+
+		agent.client.close();
+		direct.close();
+	});
 });

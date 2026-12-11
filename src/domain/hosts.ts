@@ -17,6 +17,25 @@ const INITIAL_PROMPT_TTL_MS = MINUTE;
 const MAX_TUNNEL_STREAMS = 16;
 const MAX_TUNNEL_STREAM_BYTES = 10 * 1024 * 1024;
 const TUNNEL_STREAM_TIMEOUT_MS = 30_000;
+const MAX_PENDING_REQUESTS = 512;
+const MAX_HELD_PROMPTS = 1_024;
+const MAX_UNCLAIMED_SPAWNS = 1_024;
+
+export const APP_HOST_RPC_TYPES = new Set([
+	"host.list_dirs",
+	"host.herdr_layout",
+	"host.spawn",
+	"host.kill",
+	"host.git_diff",
+	"host.git_discard",
+	"host.file_export",
+	"host.files.list",
+	"host.file.read",
+	"host.term.snapshot",
+	"host.term.input",
+	"host.worktree.remove",
+	"host.memory.query",
+]);
 
 type HostRequestResult = { ok: true; d: any } | { ok: false; code: string; message: string };
 
@@ -30,6 +49,7 @@ interface PendingTunnelStream {
 	expectedSeq: number;
 	timer: NodeJS.Timeout;
 	resolve: (result: HostRequestResult) => void;
+	onCleanup?: () => void;
 }
 
 interface PendingReq {
@@ -41,6 +61,8 @@ interface PendingReq {
 	timer: NodeJS.Timeout;
 	resolve?: (result: HostRequestResult) => void;
 	initialPrompt?: string;
+	signal?: AbortSignal;
+	onAbort?: () => void;
 }
 
 interface HeldPrompt {
@@ -117,15 +139,26 @@ export class HostService {
 
 	onMachineRevoked(machineId: string): void {
 		this.cancelPending((p) => p.machineId === machineId, "el host se desconectó");
+		this.cancelTunnelStreams((s) => s.machineId === machineId, "el host se desconectó");
 		const prefix = `${machineId}\u0000`;
 		for (const k of this.held.keys()) if (k.startsWith(prefix)) this.held.delete(k);
 		for (const k of this.unclaimed.keys()) if (k.startsWith(prefix)) this.unclaimed.delete(k);
+	}
+
+	removeApp(conn: AppConn): void {
+		for (const [id, p] of this.pending) {
+			if (p.conn !== conn) continue;
+			clearTimeout(p.timer);
+			if (p.signal && p.onAbort) p.signal.removeEventListener("abort", p.onAbort);
+			this.pending.delete(id);
+		}
 	}
 
 	private cancelPending(predicate: (req: PendingReq) => boolean, message: string): void {
 		for (const [id, p] of this.pending) {
 			if (!predicate(p)) continue;
 			clearTimeout(p.timer);
+			if (p.signal && p.onAbort) p.signal.removeEventListener("abort", p.onAbort);
 			this.pending.delete(id);
 			if (p.resolve) p.resolve({ ok: false, code: ErrorCode.HostOffline, message });
 			else p.conn?.send(errorEnvelope(ErrorCode.HostOffline, message, p.reqEnvId));
@@ -139,27 +172,49 @@ export class HostService {
 		conn?: AppConn;
 		reqEnvId?: string;
 		initialPrompt?: string;
+		signal?: AbortSignal;
 		resolve?: (result: HostRequestResult) => void;
 		onFailure: (code: string, message: string) => void;
 	}): void {
 		let id: string | undefined;
 		let timer: NodeJS.Timeout | undefined;
+		let onAbort: (() => void) | undefined;
 		try {
+			if (opts.signal?.aborted) {
+				opts.onFailure(ErrorCode.Timeout, "solicitud cancelada por el cliente");
+				return;
+			}
 			const host = this.c().hub.hosts.get(opts.machineId);
 			if (!host || host.closed) {
 				opts.onFailure(ErrorCode.HostOffline, "rp-host no está conectado en esa PC");
+				return;
+			}
+			if (this.pending.size >= MAX_PENDING_REQUESTS) {
+				opts.onFailure(ErrorCode.RateLimited, "demasiadas solicitudes de host en curso");
 				return;
 			}
 			const reqId = ulid();
 			id = reqId;
 			timer = setTimeout(
 				() => {
+					const active = this.pending.get(reqId);
+					if (active?.signal && active.onAbort) active.signal.removeEventListener("abort", active.onAbort);
 					this.pending.delete(reqId);
 					opts.onFailure(ErrorCode.Timeout, "el host no respondió a tiempo");
 				},
 				(HOST_FORWARD[opts.t] ?? 1) * this.c().config.limits.hostRequestTimeoutMs,
 			);
 			timer.unref();
+			if (opts.signal) {
+				onAbort = () => {
+					const active = this.pending.get(reqId);
+					if (!active) return;
+					clearTimeout(active.timer);
+					this.pending.delete(reqId);
+					opts.onFailure(ErrorCode.Timeout, "solicitud cancelada por el cliente");
+				};
+				opts.signal.addEventListener("abort", onAbort, { once: true });
+			}
 			const req: PendingReq = {
 				hostConn: host,
 				machineId: opts.machineId,
@@ -169,15 +224,18 @@ export class HostService {
 				...(opts.conn ? { conn: opts.conn } : {}),
 				...(opts.resolve ? { resolve: opts.resolve } : {}),
 				...(opts.initialPrompt ? { initialPrompt: opts.initialPrompt } : {}),
+				...(opts.signal ? { signal: opts.signal, onAbort } : {}),
 			};
 			this.pending.set(reqId, req);
 			if (!host.send(envelope(opts.t, opts.body, { id: reqId }))) {
 				clearTimeout(timer);
+				if (opts.signal && onAbort) opts.signal.removeEventListener("abort", onAbort);
 				this.pending.delete(reqId);
 				opts.onFailure(ErrorCode.HostOffline, "no se pudo enviar al host");
 			}
 		} catch {
 			if (timer) clearTimeout(timer);
+			if (opts.signal && onAbort) opts.signal.removeEventListener("abort", onAbort);
 			if (id) this.pending.delete(id);
 			opts.onFailure(ErrorCode.HostOffline, "no se pudo enviar al host");
 		}
@@ -211,12 +269,13 @@ export class HostService {
 	}
 
 	/** Sends an RPC initiated by the relay and resolves every failure as a result. */
-	request(machineId: string, t: string, d: any): Promise<HostRequestResult> {
+	request(machineId: string, t: string, d: any, opts?: { signal?: AbortSignal }): Promise<HostRequestResult> {
 		return new Promise((resolve) => {
 			this.dispatchPending({
 				machineId,
 				t,
 				body: d,
+				signal: opts?.signal,
 				resolve,
 				onFailure: (code, message) => resolve({ ok: false, code, message }),
 			});
@@ -229,6 +288,7 @@ export class HostService {
 		if (!stream || stream.hostConn !== conn) return;
 		if (chunk.seq !== stream.expectedSeq) {
 			clearTimeout(stream.timer);
+			stream.onCleanup?.();
 			this.tunnelStreams.delete(streamKey);
 			stream.resolve({ ok: false, code: ErrorCode.Internal, message: "orden de chunks de preview inválido" });
 			return;
@@ -236,6 +296,7 @@ export class HostService {
 		const buf = chunk.dataBase64 ? Buffer.from(chunk.dataBase64, "base64") : Buffer.alloc(0);
 		if (stream.totalBytes + buf.length > MAX_TUNNEL_STREAM_BYTES) {
 			clearTimeout(stream.timer);
+			stream.onCleanup?.();
 			this.tunnelStreams.delete(streamKey);
 			stream.resolve({
 				ok: true,
@@ -254,6 +315,7 @@ export class HostService {
 		stream.expectedSeq += 1;
 		if (chunk.done) {
 			clearTimeout(stream.timer);
+			stream.onCleanup?.();
 			this.tunnelStreams.delete(streamKey);
 			stream.resolve({
 				ok: true,
@@ -270,6 +332,7 @@ export class HostService {
 		for (const [k, s] of this.tunnelStreams) {
 			if (!pred(s)) continue;
 			clearTimeout(s.timer);
+			s.onCleanup?.();
 			this.tunnelStreams.delete(k);
 			s.resolve({ ok: false, code: ErrorCode.HostOffline, message: msg });
 		}
@@ -281,6 +344,7 @@ export class HostService {
 		const p = this.pending.get(env.re);
 		if (!p || p.machineId !== conn.machineId) return;
 		clearTimeout(p.timer);
+		if (p.signal && p.onAbort) p.signal.removeEventListener("abort", p.onAbort);
 		this.pending.delete(env.re);
 		if (p.resolve) {
 			if (env.t === "error") {
@@ -296,17 +360,38 @@ export class HostService {
 			) {
 				const payload = env.d as HostTunnelHttpRes;
 				const streamKey = `${conn.machineId}\0${payload.streamId}`;
+				if (p.signal?.aborted) {
+					p.resolve({ ok: false, code: ErrorCode.Timeout, message: "stream cancelado por el cliente" });
+					return;
+				}
 				if (this.tunnelStreams.size >= MAX_TUNNEL_STREAMS || this.tunnelStreams.has(streamKey)) {
 					p.resolve({ ok: false, code: ErrorCode.Internal, message: "demasiados streams de preview activos" });
 					return;
 				}
+				let onStreamAbort: (() => void) | undefined;
+				const onCleanup = p.signal
+					? () => {
+							if (onStreamAbort) p.signal!.removeEventListener("abort", onStreamAbort);
+						}
+					: undefined;
 				const timer = setTimeout(() => {
 					const active = this.tunnelStreams.get(streamKey);
 					if (!active) return;
+					active.onCleanup?.();
 					this.tunnelStreams.delete(streamKey);
-					active.resolve({ ok: false, code: "timeout", message: "timeout recibiendo stream del host" });
+					active.resolve({ ok: false, code: ErrorCode.Timeout, message: "timeout recibiendo stream del host" });
 				}, TUNNEL_STREAM_TIMEOUT_MS);
 				timer.unref();
+				if (p.signal) {
+					onStreamAbort = () => {
+						const active = this.tunnelStreams.get(streamKey);
+						if (!active) return;
+						clearTimeout(active.timer);
+						this.tunnelStreams.delete(streamKey);
+						active.resolve({ ok: false, code: ErrorCode.Timeout, message: "stream cancelado por el cliente" });
+					};
+					p.signal.addEventListener("abort", onStreamAbort, { once: true });
+				}
 				this.tunnelStreams.set(streamKey, {
 					machineId: conn.machineId,
 					hostConn: conn,
@@ -317,6 +402,7 @@ export class HostService {
 					expectedSeq: 0,
 					timer,
 					resolve: p.resolve,
+					onCleanup,
 				});
 			} else p.resolve({ ok: true, d: env.d });
 			return;
@@ -375,6 +461,10 @@ export class HostService {
 			this.deliverInitial(seen.agentId, text);
 			return;
 		}
+		if (this.held.size >= MAX_HELD_PROMPTS) {
+			const oldest = this.held.keys().next().value;
+			if (oldest !== undefined) this.held.delete(oldest);
+		}
 		this.held.set(k, { text, expires: Date.now() + INITIAL_PROMPT_TTL_MS });
 	}
 
@@ -388,6 +478,10 @@ export class HostService {
 			this.held.delete(k);
 			if (held.expires > Date.now()) this.deliverInitial(h.agentId, held.text);
 			return;
+		}
+		if (this.unclaimed.size >= MAX_UNCLAIMED_SPAWNS) {
+			const oldest = this.unclaimed.keys().next().value;
+			if (oldest !== undefined) this.unclaimed.delete(oldest);
 		}
 		this.unclaimed.set(k, { agentId: h.agentId, expires: Date.now() + INITIAL_PROMPT_TTL_MS });
 	}
@@ -405,7 +499,9 @@ export class HostService {
 	}
 
 	dispose(): void {
-		for (const p of this.pending.values()) clearTimeout(p.timer);
-		this.pending.clear();
+		this.cancelPending(() => true, "el relay se está deteniendo");
+		this.cancelTunnelStreams(() => true, "el relay se está deteniendo");
+		this.held.clear();
+		this.unclaimed.clear();
 	}
 }

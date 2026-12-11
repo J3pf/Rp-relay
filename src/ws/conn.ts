@@ -55,6 +55,7 @@ export interface HostConn extends Conn {
 }
 
 const SLOW_CONSUMER_TERMINATE_MS = 500;
+const CLOSE_TERMINATE_MS = 2_000;
 
 export class WsConn implements Conn {
 	closed = false;
@@ -93,13 +94,13 @@ export class WsConn implements Conn {
 			if (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING) {
 				const stalled = code === CloseCode.TryAgainLater && this.socket.bufferedAmount > this.hardBufferedBytes;
 				this.socket.close(code, reason?.slice(0, 120));
-				if (stalled) this.scheduleTerminate();
+				this.scheduleTerminate(stalled ? SLOW_CONSUMER_TERMINATE_MS : CLOSE_TERMINATE_MS);
 			}
 		} catch {
 			this.socket.terminate();
 		}
 	}
-	private scheduleTerminate(): void {
+	private scheduleTerminate(delayMs: number): void {
 		if (this.terminateTimer || this.socket.readyState === WebSocket.CLOSED) return;
 		const clear = () => {
 			if (this.terminateTimer) {
@@ -112,7 +113,7 @@ export class WsConn implements Conn {
 			this.terminateTimer = undefined;
 			this.socket.off("close", clear);
 			if (this.socket.readyState !== WebSocket.CLOSED) this.socket.terminate();
-		}, SLOW_CONSUMER_TERMINATE_MS);
+		}, delayMs);
 		this.terminateTimer.unref();
 	}
 }
@@ -205,8 +206,23 @@ export function validateGatewayEnvelope(opts: {
 		}
 		return "invalid";
 	}
-	if (log.isLevelEnabled("trace")) log.trace({ ...logContext, t: env.t, d: env.d }, logMessage);
-	else if (log.isLevelEnabled("debug")) {
+	if (log.isLevelEnabled("trace")) {
+		const keys =
+			env.d && typeof env.d === "object" && !Array.isArray(env.d)
+				? Object.keys(env.d as Record<string, unknown>)
+				: undefined;
+		log.trace(
+			{
+				...logContext,
+				t: env.t,
+				id: env.id,
+				re: env.re,
+				bytes: frameBytes ?? JSON.stringify(env.d ?? null).length,
+				...(keys ? { keys } : {}),
+			},
+			logMessage,
+		);
+	} else if (log.isLevelEnabled("debug")) {
 		log.debug({ ...logContext, t: env.t, bytes: frameBytes ?? JSON.stringify(env.d ?? null).length }, logMessage);
 	}
 	return "ok";

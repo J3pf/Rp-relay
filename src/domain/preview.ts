@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { HostPreviewOpen, HostPreviewOpened } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
 import { RelayError } from "../util/errors.js";
+import { isLoopbackHost } from "../util/loopback.js";
 import { MINUTE } from "../util/time.js";
 import { parseDevPortsSpec } from "./summaries.js";
 
@@ -22,8 +23,7 @@ export type PreviewValidation = { ok: true; session: PreviewSession } | { ok: fa
 
 function isLoopbackUrl(raw: string): boolean {
 	try {
-		const host = new URL(raw).hostname.toLowerCase();
-		return host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+		return isLoopbackHost(new URL(raw).hostname);
 	} catch {
 		return false;
 	}
@@ -48,7 +48,10 @@ function agentHasActiveDevPort(statusesJson: string | null | undefined, port: nu
 export class PreviewService {
 	private sessions = new Map<string, PreviewSession>();
 
-	constructor(private c: () => Ctx) {}
+	constructor(
+		private c: () => Ctx,
+		private now: () => number = () => Date.now(),
+	) {}
 
 	open(deviceId: string, req: HostPreviewOpen): HostPreviewOpened {
 		const { repos, hub, config } = this.c();
@@ -88,7 +91,7 @@ export class PreviewService {
 		}
 
 		const token = randomBytes(32).toString("hex");
-		const expiresAt = Date.now() + PREVIEW_TTL_MS;
+		const expiresAt = this.now() + PREVIEW_TTL_MS;
 		const session: PreviewSession = {
 			token,
 			deviceId,
@@ -113,7 +116,7 @@ export class PreviewService {
 		if (!session) {
 			return { ok: false, status: 404, message: "sesión de preview no encontrada" };
 		}
-		if (Date.now() > session.expiresAt) {
+		if (this.now() > session.expiresAt) {
 			this.sessions.delete(token);
 			return { ok: false, status: 404, message: "sesión de preview expirada" };
 		}
@@ -143,14 +146,8 @@ export class PreviewService {
 		return { ok: true, session };
 	}
 
-	/** Exposed for tests to verify expiration behavior deterministically. */
-	expireForTest(token: string): void {
-		const s = this.sessions.get(token);
-		if (s) s.expiresAt = Date.now() - 1;
-	}
-
 	private pruneExpired(): void {
-		const now = Date.now();
+		const now = this.now();
 		for (const [k, s] of this.sessions) {
 			if (now > s.expiresAt) this.sessions.delete(k);
 		}

@@ -1,3 +1,5 @@
+export const MIN_PEER_PREFIX_LEN = 8;
+
 export interface CandidateAgent {
 	id: string;
 	machine_id: string;
@@ -44,7 +46,7 @@ export function resolvePeerAgentId(
 	}
 
 	const prefixes = [peer.ref, peer.sessionId].filter(
-		(prefix): prefix is string => prefix != null && prefix.length >= 8,
+		(prefix): prefix is string => prefix != null && prefix.length >= MIN_PEER_PREFIX_LEN,
 	);
 	if (prefixes.length > 0) {
 		const prefixMatches = choose(
@@ -94,4 +96,42 @@ export function resolvePeerAgentIdFromReply(
 		available,
 	);
 	return validAgentId(derivedSender);
+}
+
+/** Fast pre-filter checking whether an unresolved comm could plausibly refer to `target`. */
+export function commMayMatchAgent(
+	comm: {
+		agent_id: string;
+		reply_to: string | null;
+		peer_session_id: string | null;
+		peer_name: string | null;
+		peer_ref: string | null;
+	},
+	target: { id: string; session_id: string; session_name: string | null },
+): boolean {
+	if (comm.agent_id === target.id) return false;
+	if (comm.reply_to !== null) return true;
+	if (comm.peer_session_id !== null) {
+		if (comm.peer_session_id === target.session_id) return true;
+		if (
+			comm.peer_session_id.length >= MIN_PEER_PREFIX_LEN &&
+			(target.session_id.startsWith(comm.peer_session_id) || target.id.startsWith(comm.peer_session_id))
+		) {
+			return true;
+		}
+	}
+	if (
+		comm.peer_ref !== null &&
+		comm.peer_ref.length >= MIN_PEER_PREFIX_LEN &&
+		(target.session_id.startsWith(comm.peer_ref) || target.id.startsWith(comm.peer_ref))
+	) {
+		return true;
+	}
+	if (
+		target.session_name !== null &&
+		(comm.peer_name === target.session_name || comm.peer_ref === target.session_name)
+	) {
+		return true;
+	}
+	return false;
 }

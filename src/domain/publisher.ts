@@ -1,5 +1,6 @@
 import { type AgentSummary, envelope } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
+import { toDirectAgentSummary } from "./summaries.js";
 
 const DEFAULT_DIRECT_COSMETIC_MS = 5_000;
 
@@ -43,18 +44,17 @@ export class Publisher {
 		}
 
 		// el canal directo separa transiciones críticas (inmediatas) de progreso cosmético (coalescido y suprimido con pantalla apagada)
-		const isWorking = s.status === "working" || s.status === "compacting";
-		const directPreview = isWorking ? s.lastMessagePreview : null;
-		const directSummary: AgentSummary = { ...s, lastMessagePreview: directPreview };
+		const directSummary = toDirectAgentSummary(s);
 
 		const criticalSig = JSON.stringify([s.status, s.online, s.openPromptCount, s.redacted, s.sessionName, s.kind]);
 		const cosmeticSig = JSON.stringify([
 			s.activeTask ?? null,
-			directPreview,
+			directSummary.lastMessagePreview,
 			s.cwd,
 			s.gitBranch,
 			s.machineName,
 			s.machineContext,
+			s.progress ?? null,
 		]);
 
 		if (this.lastDirectCriticalSig.get(agentId) !== criticalSig) {
@@ -106,8 +106,7 @@ export class Publisher {
 			const m = repos.machines.get(row.machine_id);
 			if (m?.revoked_at) continue;
 			const s = summaries.agent(row, m);
-			const isWorking = s.status === "working" || s.status === "compacting";
-			upsert.push({ ...s, lastMessagePreview: isWorking ? s.lastMessagePreview : null });
+			upsert.push(toDirectAgentSummary(s));
 		}
 		if (upsert.length === 0) return;
 		hub.broadcastApps(envelope("agents.update", { upsert, remove: [] }), {

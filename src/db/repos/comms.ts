@@ -112,18 +112,26 @@ export class CommsRepo {
 		).get(messageId) as CommRow | undefined;
 	}
 
-	listSince(sinceAt: number, machineId?: string | null): CommRow[] {
+	listSince(sinceAt: number, machineId?: string | null, limit = 5_000): CommRow[] {
 		if (machineId != null) {
-			return stmt(this.db, "SELECT * FROM comms WHERE at>=? AND machine_id=? ORDER BY at DESC, comm_id DESC").all(
-				sinceAt,
-				machineId,
-			) as CommRow[];
+			return stmt(
+				this.db,
+				"SELECT * FROM comms WHERE at>=? AND machine_id=? ORDER BY at DESC, comm_id DESC LIMIT ?",
+			).all(sinceAt, machineId, limit) as CommRow[];
 		}
-		return stmt(this.db, "SELECT * FROM comms WHERE at>=? ORDER BY at DESC, comm_id DESC").all(sinceAt) as CommRow[];
+		return stmt(this.db, "SELECT * FROM comms WHERE at>=? ORDER BY at DESC, comm_id DESC LIMIT ?").all(
+			sinceAt,
+			limit,
+		) as CommRow[];
 	}
 
-	listConversation(a: string, b: string, before?: number, limit = 50): CommRow[] {
-		const beforeClause = before === undefined ? "" : " AND at < @before";
+	listConversation(a: string, b: string, before?: number, limit = 50, beforeCommId?: string): CommRow[] {
+		const beforeClause =
+			before === undefined
+				? ""
+				: beforeCommId
+					? " AND (at < @before OR (at = @before AND comm_id < @beforeCommId))"
+					: " AND at < @before";
 		return stmt(
 			this.db,
 			`SELECT * FROM comms
@@ -142,7 +150,7 @@ export class CommsRepo {
 				)
 			 )${beforeClause}
 			 ORDER BY at DESC, comm_id DESC LIMIT @limit`,
-		).all({ a, b, before, limit }) as CommRow[];
+		).all({ a, b, before, beforeCommId, limit }) as CommRow[];
 	}
 
 	listByAgent(agentId: string, limit = 50): CommRow[] {

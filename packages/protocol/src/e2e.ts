@@ -219,8 +219,6 @@ export function carriesSealedText(payload: {
 	options?: { label?: unknown }[];
 	questions?: { question?: unknown; header?: unknown; options?: { label?: unknown }[] }[];
 }): boolean {
-	const isSealed = (value: unknown) =>
-		typeof value === "object" && value !== null && (value as { s?: unknown }).s === 1;
 	if (isSealed(payload.title) || isSealed(payload.message)) return true;
 	if (Array.isArray(payload.options) && payload.options.some((o) => isSealed(o?.label))) return true;
 	return (

@@ -56,20 +56,26 @@ export class AgentsRepo {
 		return stmt(this.db, "SELECT * FROM agents ORDER BY last_seen_at DESC").all() as AgentRow[];
 	}
 	listArchived(limit: number, beforeArchivedAt?: number | null, machineId?: string | null): AgentRow[] {
-		const machine = machineId == null ? "" : " AND machine_id=?";
+		const machine = machineId == null ? "" : " AND a.machine_id=?";
 		const args: unknown[] = [];
 		if (machineId != null) args.push(machineId);
 		if (beforeArchivedAt == null) {
 			args.push(limit);
 			return stmt(
 				this.db,
-				`SELECT * FROM agents WHERE archived_at IS NOT NULL${machine} ORDER BY archived_at DESC LIMIT ?`,
+				`SELECT a.* FROM agents a
+				 INNER JOIN machines m ON m.id = a.machine_id
+				 WHERE a.archived_at IS NOT NULL AND m.revoked_at IS NULL${machine}
+				 ORDER BY a.archived_at DESC LIMIT ?`,
 			).all(...args) as AgentRow[];
 		}
 		args.push(beforeArchivedAt, limit);
 		return stmt(
 			this.db,
-			`SELECT * FROM agents WHERE archived_at IS NOT NULL${machine} AND archived_at<? ORDER BY archived_at DESC LIMIT ?`,
+			`SELECT a.* FROM agents a
+			 INNER JOIN machines m ON m.id = a.machine_id
+			 WHERE a.archived_at IS NOT NULL AND m.revoked_at IS NULL${machine} AND a.archived_at<?
+			 ORDER BY a.archived_at DESC LIMIT ?`,
 		).all(...args) as AgentRow[];
 	}
 	byMachine(machineId: string): AgentRow[] {
@@ -141,6 +147,8 @@ export class AgentsRepo {
 					model=@model, thinking=@thinking, status=@status, status_detail=NULL,
 					pid=@pid, pi_version=@pi_version, plugin_version=@plugin_version,
 					features=@features, transport=@transport, online=1, archived_at=NULL,
+					statuses=CASE WHEN @epoch_changed THEN NULL ELSE statuses END,
+					last_preview=CASE WHEN @epoch_changed THEN NULL ELSE last_preview END,
 					last_seq=CASE WHEN @epoch_changed THEN 0 ELSE last_seq END,
 					last_seen_at=CASE WHEN @epoch_changed THEN @now ELSE last_seen_at END
 				WHERE id=@id`,
@@ -200,7 +208,7 @@ export class AgentsRepo {
 		return this.archiveTx(id, now);
 	}
 	resetEpoch(id: string, epoch: string): void {
-		stmt(this.db, "UPDATE agents SET epoch=?, last_seq=0 WHERE id=?").run(epoch, id);
+		stmt(this.db, "UPDATE agents SET epoch=?, last_seq=0, statuses=NULL, last_preview=NULL WHERE id=?").run(epoch, id);
 	}
 	delete(id: string): void {
 		this.deleteTx ??= this.db.transaction((agentId: string) => {

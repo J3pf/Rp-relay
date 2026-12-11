@@ -63,7 +63,7 @@ if ! id rp-relay >/dev/null 2>&1; then
   log "Creando el usuario de servicio rp-relay"
   useradd --system --home /var/lib/rp-relay --shell /usr/sbin/nologin rp-relay
 fi
-install -d -o rp-relay -g rp-relay -m 750 /var/lib/rp-relay
+install -d -o rp-relay -g rp-relay -m 700 /var/lib/rp-relay
 install -d -o root -g rp-relay -m 750 /etc/rp-relay
 
 # 3. Paquete
@@ -91,13 +91,20 @@ if [[ ! -f /etc/rp-relay/config.json ]]; then
   log "Creando /etc/rp-relay/config.json"
   rp-relay init --yes --config /etc/rp-relay/config.json --public-url "$PUBLIC_URL" --name "$NAME" \
     --data-dir /var/lib/rp-relay --port "$PORT"
+  chown -R rp-relay:rp-relay /var/lib/rp-relay
+  chown root:rp-relay /etc/rp-relay/config.json
+  chmod 640 /etc/rp-relay/config.json
 else
   log "config.json ya existe: se conserva"
-  RP_CONFIG=/etc/rp-relay/config.json rp-relay migrate
+  chown -R rp-relay:rp-relay /var/lib/rp-relay
+  chown root:rp-relay /etc/rp-relay/config.json
+  chmod 640 /etc/rp-relay/config.json
+  # Detener el servicio antes de migrar para evitar contención WAL y ejecutar siempre como rp-relay.
+  if systemctl is-active --quiet rp-relay 2>/dev/null; then
+    systemctl stop rp-relay
+  fi
+  sudo -u rp-relay RP_CONFIG=/etc/rp-relay/config.json rp-relay migrate
 fi
-chown -R rp-relay:rp-relay /var/lib/rp-relay
-chown root:rp-relay /etc/rp-relay/config.json
-chmod 640 /etc/rp-relay/config.json
 
 # 5. systemd
 log "Instalando el servicio systemd"

@@ -19,7 +19,7 @@ de `rp-relay/packages/protocol/fixtures/*.json` (tests de contrato en los tres r
 | HTTP | `https://<relay>/v1/...` | ambos | `Authorization: Bearer <token>` |
 
 - Frames de texto, **un objeto JSON por frame**, UTF‑8, máx. **1 MiB** (los adjuntos van por HTTP, no por WS).
-- Keep‑alive: el relay envía ping WS tras inactividad (25 s en conexiones activas; 5 min configurable vía `RP_DIRECT_PING_MS` en `mode=direct`) omitiendo pings redundantes si hubo tráfico reciente; si no hay pong en 10 s (20 s en `direct`) cierra. Los clientes reconectan con
+- Keep‑alive: el relay envía ping WS tras inactividad (25 s en conexiones activas; en `mode=direct` 5 min en perfil `full` o 45 s por defecto en perfil `single-host`, configurable vía `RP_DIRECT_PING_MS`) omitiendo pings redundantes si hubo tráfico reciente; si no hay pong en 10 s (20 s en `direct`) cierra. Los clientes reconectan con
   backoff exponencial 1 s → 2 → 4 … máx. 30 s, con jitter ±20 %.
 - Código estándar `1012` (service restart) al actualizar el relay: reconectar de inmediato.
 - Códigos de cierre propios: `4001` token inválido/revocado (no reconectar), `4002` versión de protocolo
@@ -71,7 +71,7 @@ Códigos: `bad_request`, `unauthorized`, `not_found`, `conflict` (p. ej. prompt 
   "cwd":"/home/jorge/proyectos/api", "spawnId": null,   // RP_SPAWN_ID si lo lanzó rp-host
   "git": { "branch":"main", "dirty":true },
   "model": { "provider":"anthropic", "id":"…" }, "thinking":"medium",
-  "status":"idle",                                   // idle | working | waiting_input | compacting | error
+  "status":"idle",                                   // idle | working | waiting_input | compacting | error | done
   "openPrompts":[ /* prompts abiertos de esta instancia, ver prompt.open */ ] }
 ```
 ### `agent.snapshot` (tras `welcome`, y cuando el relay lo pide con `agent.resync`)
@@ -166,9 +166,11 @@ La ubicación herdr llega en `agent.hello.herdr = { paneId, tabId?, workspaceId?
 
 | Tipo | Cuerpo |
 |---|---|
-| `agent.welcome` | `{ "serverTime":…, "lastSeq":56 | null, "pendingAnswers":[prompt.answer…] }` (si `lastSeq` del mismo `epoch` < actual, el plugin no necesita reenviar; el snapshot se manda siempre) |
+| `agent.welcome` | `{ "serverTime":…, "lastSeq":56 | null, "pendingAnswers":[prompt.answer…], "relayId"?, "devices"?:[{deviceId,pubkey,caps?}] }` (si `lastSeq` del mismo `epoch` < actual, el plugin no necesita reenviar; el snapshot se manda siempre) |
+| `agent.devices.update` | `{ "devices":[{ "deviceId":"…", "pubkey":"…", "caps":["enc1"] }] }` (actualización en vivo del directorio E2E, máx. 64 entradas por recencia) |
 | `agent.resync` | `{}` → el plugin envía `agent.snapshot` |
 | `user.message` | `{ "clientMsgId":"…", "deviceId":"…", "text":"…", "attachments":[{"blobId","name","mime","size"}], "delivery":"auto"|"steer"|"followUp", "method":"auto"|"api"|"interactive"|"herdr", "asCommand": false }` (`interactive` = el plugin lo teclea dentro del proceso de Pi → `source:"interactive"`; `herdr` = vía `herdr agent prompt`; `api` = `sendUserMessage`; `auto` = interactive si gentle está en AUTO, si no api — ver RESILIENCIA §2; `asCommand` = texto `/…` ejecutado como comando). `clientMsgId` es clave de idempotencia (el relay y el plugin descartan repetidos) |
+| `agent.control` | `{ "reqId":"…", "deviceId":"…", "action":"get_state"|"set_permission_mode"|"set_review_mode"|"cancel_subagent"|"apply_profile"|"clear_profile"|"list_sessions"|"switch_session", ... }` → el plugin responde `agent.control.result` |
 | `agent.abort` | `{}` → `ctx.abort()` |
 | `prompt.answer` | `{ "promptId":"…", "answer": Answer, "deviceId":"…" }` |
 | `prompt.cancel` | `{ "promptId":"…" }` (expirado por el relay) |
@@ -188,6 +190,7 @@ App → Relay:
 | `agent.history.older` | `{ "agentId", "epoch"?: "…" \| null, "beforeSeq"?: 1..N \| null, "beforeEntryIndex"?: 0..N \| null, "limit"?: 1..200 }` | `agent.history.page { agentId, epoch, entries:[…], events:[…], hasMoreOlder, oldestSeq?, oldestEntryIndex? }` |
 | `agent.unsubscribe` | `{ "agentId" }` | `ack` (si incluye `id`) |
 | `user.message` | igual que §5 + `agentId` | `user.message.ack` (reenviado del plugin) o `error agent_offline` |
+| `agent.control` | `{ "agentId", "action", "mode"?, "enabled"?, "scope"?, "taskId"?, "profile"?, "profileMode"?, "confirmation"?, "sessionScope"?, "sessionId"? }` (rechazado en `mode=direct`) | `agent.control.result` o `error` |
 | `agent.abort` | `{ "agentId" }` | `ack` |
 | `prompt.answer` | `{ "promptId", "answer" }` | `prompt.answer.result { ok, reason? }` (`reason`: `already_resolved` / `agent_offline_queued`) |
 | `agent.forget` | `{ "agentId" }` (archiva un agente offline: sale de la lista y conserva su historial) | `ack` |
@@ -202,7 +205,7 @@ Relay → App: `machines.update { upsert:[MachineSummary], remove:[machineId] }`
 
 `AgentSummary` = `{ agentId, machineId, machineName, machineContext, machineColor, sessionName, cwd, gitBranch, model, status, online, lastSeenAt, openPromptCount, lastMessagePreview (≤140 chars), launcher, herdr, gentleMode, redacted, spawnedByHost, kind?, activeTask?, contextTokens?, contextWindow?, contextPercent?, devPorts?: [{ port, label? }], progress?: 0–100 | null }`. Cuando el agente publica `rp:ports` en `agent.statuses` (formato `"5173:vite,3000:node"`) y no está redactado ni offline, el relay expone `devPorts` (máx. 16 puertos TCP `1–65535`). Cuando el agente publica `rp:progress` en `agent.statuses` (entero decimal `"0"`–`"100"`, p. ej. desde OSC 7501) y está online, el relay expone `progress` (`0–100`, seguro incluso bajo `redacted`).
 
-`ArchivedAgentSummary` = `{ agentId, machineId, machineName, sessionName, cwd, archivedAt, lastSeenAt, lastMessagePreview (≤140 chars), messageCount }`. Se ordena por `archivedAt` descendente; el filtro `machineId` se aplica en la consulta SQL. `nextBefore` es el `archivedAt` de la última fila devuelta **cuando la página viene llena** (cursor exclusivo para la petición siguiente) y `null` cuando la página no se llenó.
+`ArchivedAgentSummary` = `{ agentId, machineId, machineName, sessionName, cwd, archivedAt, lastSeenAt, lastMessagePreview (≤140 chars), messageCount }`. Se ordena por `archivedAt` descendente; los filtros de `machineId` y máquinas no revocadas se aplican en la consulta SQL. `nextBefore` es el `archivedAt` de la última fila devuelta **cuando existen más filas anteriores** (cursor exclusivo para la petición siguiente) y `null` al alcanzar el final.
 
 ### Ciclo de vida del agente: archivar y purgar
 
@@ -242,7 +245,7 @@ Una respuesta enviada mientras el agente está desconectado queda en estado `ans
       "cwd": "/workspace/project",            // string | null
       "gitBranch": "main",                   // string | null
       "model": "anthropic/claude-sonnet",     // string | null
-      "status": "working",                   // idle | working | waiting_input | compacting | error
+      "status": "working",                   // idle | working | waiting_input | compacting | error | done
       "activity": "Reviewing changes",        // string | null
       "online": true,
       "role": "orchestrator",                // orchestrator | subordinate | solo
@@ -359,7 +362,7 @@ Semántica de topología, persistencia y conversación:
 | `GET` | `/v1/agents/archived` | device | agentes archivados (`machineId`, `before`, `limit` 1–100) → mismo cuerpo que `agent.archived.list` |
 | `DELETE` | `/v1/agents/{id}` | device | purga definitiva de un agente archivado → `{ ok:true }` / `404` / `409` |
 | `GET` | `/v1/mesh` | device | snapshot del mesh; `machineId` opcional (null o ausente = todas las máquinas) |
-| `GET` | `/v1/mesh/conversation` | device | conversación entre `a` y `b`; acepta `before` y `limit` (1–100) |
+| `GET` | `/v1/mesh/conversation` | device | conversación entre `a` y `b`; acepta `before`, `beforeCommId?` y `limit` (1–100) |
 | `GET` | `/v1/mesh/agents/:agentId/comms` | device | comunicaciones del agente; acepta `limit` (1–100) |
 | `GET` | `/v1/prompts?state=open` | device | preguntas abiertas |
 | `POST` | `/v1/prompts/{id}/answer` | device | `{ answer }` → `200 {ok:true}` / `409 already_resolved` — **usado por los botones de la notificación** |
@@ -399,7 +402,7 @@ Campos y comportamientos añadidos sin cambiar el significado de ninguno existen
 - **`agent.welcome`:** `pendingAnswers` son cuerpos de `prompt.answer` (`{ promptId, answer, deviceId }`, sin sobre) y se
   añade `relayId`. `lastSeq` es el último `seq` **persistido** del mismo `epoch` (null si el epoch cambió).
 - **`app.welcome`:** se añaden `relayId`, `relayName`, `serverTime`. `MachineSummary` lleva `relayId`; `AgentSummary`, `kind`.
-  `lastMessagePreview` puede ser `null` (en el canal `direct` siempre lo es).
+  `lastMessagePreview` puede ser `null` (en el canal `direct` se conserva mientras `status` es `working` o `compacting`, y es `null` en el resto de estados).
 - **`agent.history`:** puede incluir `truncated: true` si el historial no cabía en un frame de 1 MiB (se descartan los
   más antiguos). `liveFromSeq` es el último `seq` visto del agente.
 - **`user.message` repetido** (mismo `clientMsgId`): el relay no lo reenvía; responde con el `user.message.ack` original.
@@ -448,7 +451,8 @@ Los cuerpos de estas rutas son JSON y corresponden a los esquemas TypeBox `MeshS
       "groupId": "group-main"                    // string | null
     }
   ],
-  "nextBefore": 1760342404000 // number | null; cursor exclusivo de §6
+  "nextBefore": 1760342404000, // number | null; cursor exclusivo de §6
+  "nextBeforeCommId": "comm-003" // opcional: string | null; desempate para mensajes en el mismo milisegundo
 }
 ```
 
@@ -517,8 +521,8 @@ cifrado en el nivel superior, junto a `aps` (no anidado dentro de `data`):
 La Notification Service Extension (NSE) de la app debe descifrar `{v,k,n,c}` con la `pushKey` del dispositivo y el mismo
 AES-256-GCM/AAD `rp1` descrito en §8.1; el relay sólo transporta el sobre opaco. `fitBody` conserva el orden de ajuste
 `message` → máximo tres `options` → `title` (hasta 120 caracteres); si aún supera el presupuesto, recorta cadenas en el orden
-`detail`, `preview`, `agentLabel`, `machineContext`, `machineName` y luego por clave ascendente. Como último recurso elimina
-campos opcionales en ese orden y después otros campos por clave ascendente. FCM conserva el presupuesto de cuerpo de 3000 B;
+`message`, `title`, `detail`, `preview`, `options[].label`, `agentLabel`, `machineContext`, `machineName` y luego por clave ascendente, preservando siempre los campos obligatorios de enrutamiento (`promptId`, `agentId`, `pushId`, `machineId`, `kind`, `category`), `danger`, `options[].id` y los objetos `Sealed`. Como último recurso elimina
+campos opcionales en orden de prioridad antes de tocar las claves restantes. FCM conserva el presupuesto de cuerpo de 3000 B;
 APNs usa 2900 B para que el JSON final, incluido `aps` y la expansión base64, no supere los 4096 B de Apple. La NSE debe
 tolerar el mensaje truncado. El operador proporciona después el `.p8` privado y configura
 `RP_APNS_KEY_ID`, `RP_APNS_TEAM_ID`, `RP_APNS_KEY_FILE`, `RP_APNS_BUNDLE_ID` y opcionalmente `RP_APNS_ENV` (`production`
@@ -530,7 +534,7 @@ por defecto). La clave `.p8` no se distribuye con el relay.
 |---|---|---|
 | host → relay | `host.hello` | `{ machineId, hostname, roots:["/home/u/proyectos"], backends:{ herdr:"0.9.3"|null, rex:"0.1.0-preview.25"|null, tmux:"3.4"|null, wt:true|false, console:true|false }, defaultBackend:"herdr", launchers:["gentle-shell","pi"], defaultLauncher:"gentle-shell", quotas?: MachineQuota[] }` |
 | host → relay | `host.quotas` | `{ quotas: MachineQuota[] }` |
-| app → relay → host | `host.list_dirs` | `{ machineId, path }` → `host.dirs { path, dirs:[nombre…] }` (sólo dentro de `roots`) |
+| app → relay → host | `host.list_dirs` | `{ machineId, path }` → `host.dirs { path, dirs:[nombre…], workspaces?:[{name,path,active?,tabs?,source?}] }` (sólo dentro de `roots`) |
 | app → relay → host | `host.herdr_layout` | `{ machineId }` → `host.herdr_layout.result { workspaces:[{id,label,cwd,tabs:[{id,label,panes:[{id,agent?}]}]}] }` |
 | app → relay → host | `host.spawn` | `{ machineId, cwd, name?, launcher?, backend?: "herdr"|"rex"|"tmux"|"wt"|"console", herdrTarget?: {type:"workspace"} | {type:"tab", workspaceId} | {type:"split", paneId, direction:"right"|"down"}, initialPrompt?, sessionId?, worktree?: { branch, baseRef? } }` → `host.spawned { spawnId, backend, herdr:{workspaceId,paneId}|null, tmuxSession|null, rex?:{sessionId,windowId?,blockId}|null, worktreePath?:string|null, worktreeBranch?:string|null }` o `error` |
 | app → relay → host | `host.kill` | `{ machineId, spawnId }` (sólo agentes creados por el host) |
@@ -545,6 +549,7 @@ por defecto). La clave `.p8` no se distribuye con el relay.
 | app → relay | `host.preview.open` | `{ machineId, agentId, port }` → `host.preview.opened { url, path, port, expiresAt }` (verifica dispositivo/máquina no revocados, agente online y `redacted === 0`, y `port` activo en `devPorts`; emite token efímero de 15 min para `/preview/:token/*` + cookie `HttpOnly` `__rp_preview` para assets SPA) |
 | relay → host | `host.tunnel.http.req` | `{ port, method, path, headers, bodyBase64? }` → `host.tunnel.http.res { status, headers, bodyBase64?, streamId?, error? }` + `host.tunnel.http.chunk { streamId, seq, dataBase64, done }` (túnel HTTP estricto a `127.0.0.1:<port>` con fallback `::1`, allowlist de `devPorts` activos en el host, `redactContent === false`, cuerpos <= 512 KiB req y hasta 10 MiB res vía chunks de 512 KiB) |
 | app → relay → host | `host.worktree.remove` | `{ machineId, path, force? }` → `host.worktree.remove.result { ok, path, branch?, dirty?, error? }` (elimina únicamente worktrees enlazados dentro de `.rp-worktrees/` bajo `roots`; rechaza cambios sin commitear salvo `force:true`) |
+| app → relay → host | `host.memory.query` | `{ machineId, cwd?, project?, allProjects?, query?, limit? }` → `host.memory.result { project, observations:[HostMemoryObservation], hasMore, error? }` (consulta observaciones Engram del host) |
 | relay → app | `hosts.update` | `{ upsert:[{machineId, hostname, roots, backends?, defaultBackend?, launchers?, defaultLauncher?, online}], remove:[machineId] }` |
 
 `sessionId` (opcional): si se especifica, rp-host reanuda una sesión existente de Pi (`pi --session <sessionId>`) en lugar de iniciar una nueva.

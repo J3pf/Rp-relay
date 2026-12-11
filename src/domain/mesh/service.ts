@@ -1,17 +1,10 @@
-import {
-	type CommView,
-	type Envelope,
-	envelope,
-	type MeshSnapshot,
-	type SubagentUpdateEvent,
-	type TodoTask,
-} from "@j3pf/rp-protocol";
+import { type CommView, envelope, type MeshSnapshot, type SubagentUpdateEvent, type TodoTask } from "@j3pf/rp-protocol";
 import type { Ctx } from "../../context.js";
 import type { CommRow } from "../../db/repos/comms.js";
 import { DAY } from "../../util/time.js";
 import type { AppConn } from "../../ws/conn.js";
 import { agentDisplayName } from "../agentNames.js";
-import { buildMeshSnapshot, commEndpoints, MESH_EDGE_ACTIVE_MS } from "./topology.js";
+import { buildMeshSnapshot, commEndpoints, INITIATION_ACTIONS, MESH_EDGE_ACTIVE_MS } from "./topology.js";
 
 const UPDATE_INTERVAL_MS = 500;
 const SEEN_TTL_MS = DAY;
@@ -20,7 +13,6 @@ const MAX_SEEN_MESSAGES = 20_000;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_MATERIALIZED_AGENTS = 2_000;
 const MAX_SUBAGENTS_PER_AGENT = 200;
-const INITIATION_ACTIONS = new Set(["send", "ask", "handover", "message"]);
 
 type CachedSnapshot = { snapshot: MeshSnapshot; generatedAt: number };
 type CachedNodeMeta = { name: string; groupId: string | null };
@@ -334,16 +326,11 @@ export class MeshService {
 			},
 		});
 		const message = envelope("mesh.comm", { comm: commView });
-		let raw: string | undefined;
-		for (const [conn] of subscribers) {
-			if (!conn.ready) continue;
-			if (conn.sendSerialized) {
-				raw ??= JSON.stringify(message);
-				hub.sendAppSerialized(conn, raw, true);
-			} else {
-				hub.sendApp(conn, message, true);
-			}
-		}
+		hub.sendApps(
+			subscribers.map(([conn]) => conn).filter((conn) => conn.ready),
+			message,
+			true,
+		);
 	}
 
 	dispose(): void {
@@ -422,22 +409,16 @@ export class MeshService {
 		const { hub, log } = this.c();
 		if (!hub.hasMeshSubscribers()) return;
 		this.lastUpdateAt = Date.now();
-		const subscribers = [...hub.meshSubscribers()];
-		const payloads = new Map<string | null, { env: Envelope; raw?: string }>();
-		for (const [conn, machineId] of subscribers) {
+		const byScope = new Map<string | null, AppConn[]>();
+		for (const [conn, machineId] of hub.meshSubscribers()) {
 			if (!conn.ready) continue;
+			const list = byScope.get(machineId) ?? [];
+			list.push(conn);
+			byScope.set(machineId, list);
+		}
+		for (const [machineId, conns] of byScope) {
 			try {
-				let entry = payloads.get(machineId);
-				if (!entry) {
-					entry = { env: envelope("mesh.update", this.getSnapshot(machineId)) };
-					payloads.set(machineId, entry);
-				}
-				if (conn.sendSerialized) {
-					entry.raw ??= JSON.stringify(entry.env);
-					hub.sendAppSerialized(conn, entry.raw, true);
-				} else {
-					hub.sendApp(conn, entry.env, true);
-				}
+				hub.sendApps(conns, envelope("mesh.update", this.getSnapshot(machineId)), true);
 			} catch (error) {
 				log.warn({ err: (error as Error).message, machineId }, "no se pudo generar la actualización del mesh");
 			}

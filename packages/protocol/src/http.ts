@@ -79,9 +79,14 @@ export const MeshConversationQuery = Type.Object({
 	a: Id,
 	b: Id,
 	before: Type.Optional(Type.Union([Type.Number(), Type.String()])),
+	beforeCommId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })),
 });
-export const MeshConversationRes = Type.Object({ items: Type.Array(CommView), nextBefore: Nullable(Type.Number()) });
+export const MeshConversationRes = Type.Object({
+	items: Type.Array(CommView),
+	nextBefore: Nullable(Type.Number()),
+	nextBeforeCommId: Type.Optional(Nullable(Type.String())),
+});
 export const AgentCommsQuery = Type.Object({ limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 100 })) });
 export const AgentCommsRes = Type.Object({ items: Type.Array(CommView) });
 

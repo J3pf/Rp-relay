@@ -179,6 +179,7 @@ export class Summaries {
 		const a = batch ? batch.agents.get(p.agent_id) : repos.agents.get(p.agent_id);
 		const m = a ? (batch ? batch.machines.get(a.machine_id) : repos.machines.get(a.machine_id)) : undefined;
 		const body = parse<PromptOpen>(p.payload) ?? ({} as PromptOpen);
+		const { push: _push, ...cleanBody } = body;
 		let namesForMachine: Map<string, string> | undefined;
 		if (batch && a && m && !m.revoked_at) {
 			namesForMachine = batch.namesByMachine.get(a.machine_id);
@@ -187,8 +188,8 @@ export class Summaries {
 				batch.namesByMachine.set(a.machine_id, namesForMachine);
 			}
 		}
-		return {
-			...body,
+		const prompt: Prompt = {
+			...cleanBody,
 			agentId: p.agent_id,
 			state: p.state,
 			createdAt: p.created_at,
@@ -198,6 +199,10 @@ export class Summaries {
 			machineContext: m?.context ?? "personal",
 			agentLabel: a ? this.agentLabel(a, namesForMachine) : agentDisplayName({ id: p.agent_id }),
 		};
+		if (a?.redacted === 1) {
+			return withoutSealedContent(prompt as unknown as Record<string, unknown>) as unknown as Prompt;
+		}
+		return prompt;
 	}
 
 	allMachines(): MachineSummary[] {
@@ -262,7 +267,7 @@ export class Summaries {
 		});
 	}
 
-	prompts(rows: PromptRow[]): Prompt[] {
+	prompts(rows: PromptRow[], viewer?: { deviceId: string; enc1: boolean }): Prompt[] {
 		const { repos } = this.c();
 		if (rows.length === 0) return [];
 		const batch = {
@@ -279,25 +284,57 @@ export class Summaries {
 				}
 			}
 		}
-		return rows.map((p) => this.prompt(p, batch));
+		const out: Prompt[] = [];
+		for (const p of rows) {
+			const a = batch.agents.get(p.agent_id);
+			const m = a ? batch.machines.get(a.machine_id) : undefined;
+			if (!a || !m || m.revoked_at !== null) continue;
+			const built = this.prompt(p, batch);
+			out.push(viewer ? projectPromptForViewer(built, viewer, { redacted: a.redacted === 1 }) : built);
+		}
+		return out;
 	}
 
 	openPrompts(viewer?: { deviceId: string; enc1: boolean }): Prompt[] {
-		const list = this.prompts(this.c().repos.prompts.list(["open", "answered"]));
-		if (!viewer) return list;
-		return list.map((p) => projectPromptForViewer(p, viewer));
+		return this.prompts(this.c().repos.prompts.list(["open", "answered"]), viewer);
 	}
 }
 
+/** Projects an `AgentSummary` for the direct channel (preview only while working/compacting). */
+export function toDirectAgentSummary(s: AgentSummary): AgentSummary {
+	const isWorking = s.status === "working" || s.status === "compacting";
+	return { ...s, lastMessagePreview: isWorking ? s.lastMessagePreview : null };
+}
+
 /** Variante sin contenido para quien no puede abrir el contenido sellado (PROTOCOLO-V2 §11). */
-export function withoutSealedContent(p: Record<string, unknown>): Record<string, unknown> {
-	return { ...p, title: p.agentLabel ?? "", message: null, options: [], questions: null, redacted: true };
+export function withoutSealedContent<T extends Record<string, unknown>>(p: T): T {
+	const copy: Record<string, unknown> = { ...p };
+	delete copy.push;
+	delete copy.tool;
+	delete copy.placeholder;
+	delete copy.sealedFor;
+	return {
+		...copy,
+		title: typeof copy.agentLabel === "string" ? copy.agentLabel : "",
+		message: null,
+		options: [],
+		questions: null,
+		allowFreeText: false,
+		redacted: true,
+	} as unknown as T;
 }
 
 /** Proyecta un prompt abierto para un dispositivo concreto: siempre quita `push[]` y redacta sellados ajenos. */
-export function projectPromptForViewer(prompt: Prompt, viewer: { deviceId: string; enc1: boolean }): Prompt {
-	const copy = { ...(prompt as unknown as Record<string, unknown>) };
+export function projectPromptForViewer(
+	prompt: Prompt,
+	viewer: { deviceId: string; enc1: boolean },
+	opts?: { redacted?: boolean },
+): Prompt {
+	const copy: Record<string, unknown> = { ...(prompt as unknown as Record<string, unknown>) };
 	delete copy.push;
+	if (opts?.redacted || copy.redacted === true) {
+		return withoutSealedContent(copy) as unknown as Prompt;
+	}
 	const carried = carriesSealedText(copy as Parameters<typeof carriesSealedText>[0]);
 	if (!carried) return copy as unknown as Prompt;
 	const sealedFor = typeof copy.sealedFor === "string" ? copy.sealedFor : null;

@@ -8,12 +8,18 @@ import { DAY } from "../util/time.js";
 const stamp = (d: Date) =>
 	`${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
 
+function nextBackupPath(dir: string, at: Date): string {
+	const base = stamp(at);
+	let target = join(dir, `rp-${base}.db`);
+	let n = 1;
+	while (existsSync(target)) target = join(dir, `rp-${base}-${n++}.db`);
+	return target;
+}
+
 /** Copia consistente con `VACUUM INTO` (segura con el relay en marcha, modo WAL). */
 export function backupNow(db: DB, dir: string, at = new Date()): string {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	let target = join(dir, `rp-${stamp(at)}.db`);
-	let n = 1;
-	while (existsSync(target)) target = join(dir, `rp-${stamp(at)}-${n++}.db`);
+	const target = nextBackupPath(dir, at);
 	const tmp = `${target}.tmp-${process.pid}`;
 	rmSync(tmp, { force: true });
 	try {
@@ -34,9 +40,7 @@ export function backupNow(db: DB, dir: string, at = new Date()): string {
 /** Non-blocking hot SQLite backup using better-sqlite3's incremental async `db.backup()` API. */
 export async function backupNowAsync(db: DB, dir: string, at = new Date()): Promise<string> {
 	await mkdir(dir, { recursive: true, mode: 0o700 });
-	let target = join(dir, `rp-${stamp(at)}.db`);
-	let n = 1;
-	while (existsSync(target)) target = join(dir, `rp-${stamp(at)}-${n++}.db`);
+	const target = nextBackupPath(dir, at);
 	const tmp = `${target}.tmp-${process.pid}`;
 	await rm(tmp, { force: true });
 	await rm(`${tmp}-wal`, { force: true });
@@ -79,23 +83,20 @@ export function listBackups(dir: string): { file: string; path: string; mtimeMs:
 		.sort((a, b) => b.mtimeMs - a.mtimeMs);
 }
 
-export function pruneBackups(dir: string, keepDays: number, now = Date.now()): number {
-	const backups = listBackups(dir);
-	if (backups.length <= 1) return 0;
+function selectBackupsToPrune(backups: { path: string; mtimeMs: number }[], keepDays: number, now: number): string[] {
+	if (backups.length <= 1) return [];
 	let protectedPath = backups[0]!.path;
 	if (backups.every((b) => now - b.mtimeMs > keepDays * DAY)) {
 		const newestValid = backups.find((b) => verifyDb(b.path).ok);
 		if (newestValid) protectedPath = newestValid.path;
 	}
-	let n = 0;
-	for (const b of backups) {
-		if (b.path === protectedPath) continue;
-		if (now - b.mtimeMs > keepDays * DAY) {
-			rmSync(b.path, { force: true });
-			n++;
-		}
-	}
-	return n;
+	return backups.filter((b) => b.path !== protectedPath && now - b.mtimeMs > keepDays * DAY).map((b) => b.path);
+}
+
+export function pruneBackups(dir: string, keepDays: number, now = Date.now()): number {
+	const toDelete = selectBackupsToPrune(listBackups(dir), keepDays, now);
+	for (const path of toDelete) rmSync(path, { force: true });
+	return toDelete.length;
 }
 
 export async function pruneBackupsAsync(dir: string, keepDays: number, now = Date.now()): Promise<number> {
@@ -119,21 +120,9 @@ export async function pruneBackupsAsync(dir: string, keepDays: number, now = Dat
 		}
 	}
 	backups.sort((a, b) => b.mtimeMs - a.mtimeMs);
-	if (backups.length <= 1) return 0;
-	let protectedPath = backups[0]!.path;
-	if (backups.every((b) => now - b.mtimeMs > keepDays * DAY)) {
-		const newestValid = backups.find((b) => verifyDb(b.path).ok);
-		if (newestValid) protectedPath = newestValid.path;
-	}
-	let n = 0;
-	for (const b of backups) {
-		if (b.path === protectedPath) continue;
-		if (now - b.mtimeMs > keepDays * DAY) {
-			await rm(b.path, { force: true });
-			n++;
-		}
-	}
-	return n;
+	const toDelete = selectBackupsToPrune(backups, keepDays, now);
+	for (const path of toDelete) await rm(path, { force: true });
+	return toDelete.length;
 }
 
 export interface VerifyResult {

@@ -146,6 +146,7 @@ export const Prompt = Type.Intersect([
 		machineName: Type.String(),
 		machineContext: Type.String(),
 		agentLabel: Type.String(),
+		redacted: Type.Optional(Type.Boolean()),
 	}),
 ]);
 export type Prompt = Static<typeof Prompt>;

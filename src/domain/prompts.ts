@@ -2,6 +2,8 @@ import {
 	type Answer,
 	carriesSealedText,
 	envelope,
+	hasSealed,
+	type Prompt,
 	type PromptOpen,
 	type PromptResolved,
 	type PromptState,
@@ -10,7 +12,7 @@ import type { Ctx } from "../context.js";
 import type { PromptRow } from "../db/repos/index.js";
 import { MINUTE } from "../util/time.js";
 import type { AppConn } from "../ws/conn.js";
-import { withoutSealedContent } from "./summaries.js";
+import { projectPromptForViewer, withoutSealedContent } from "./summaries.js";
 
 export type AnswerOutcome = { ok: true; queued: boolean } | { ok: false; reason: "already_resolved" | "not_found" };
 
@@ -26,8 +28,8 @@ export class PromptService {
 	/** `prompt.open` del plugin (o reconciliación en `agent.hello`). */
 	onPluginOpen(agentId: string, p: PromptOpen): void {
 		const { repos, hub, summaries, publisher, dispatcher, mesh } = this.c();
-		// Un agente archivado ya no existe para la app: no se abre ni se notifica nada suyo.
-		if (repos.agents.get(agentId)?.archived_at != null) return;
+		const agentRow = repos.agents.get(agentId);
+		if (agentRow?.archived_at != null) return;
 		const existing = repos.prompts.get(p.promptId);
 		if (existing) {
 			if (existing.agent_id !== agentId) return;
@@ -42,35 +44,38 @@ export class PromptService {
 		const row = repos.prompts.get(p.promptId)!;
 		this.c().log.info({ promptId: p.promptId, agentId, category: p.category, danger: p.danger }, "prompt abierto");
 		mesh.invalidate();
-		const opened = summaries.prompt(row) as unknown as Record<string, unknown>;
-		// `push[]` lleva los cuerpos sellados por dispositivo: son de la máquina, nunca de otra app.
-		delete opened.push;
-		// El contenido sellado va atado al par (máquina, dispositivo): un `prompt.opened` difundido no puede
-		// llevarlo, porque otro dispositivo `enc1` recibiría un cifrado que no puede autenticar. Se difunde la
-		// forma sin contenido y el cuerpo sellado de cada dispositivo viaja sólo en su `push.notify`.
-		const carried = carriesSealedText(opened as Parameters<typeof carriesSealedText>[0]);
-		const sealedFor = typeof opened.sealedFor === "string" ? opened.sealedFor : null;
-		if (!carried) {
-			hub.broadcastApps(envelope("prompt.opened", opened), { mode: "foreground" });
-		} else if (sealedFor) {
-			// La clave del par (máquina, dispositivo) sólo la tiene ese dispositivo: el contenido sellado va a sus
-			// conexiones `enc1` y a nadie más; el resto recibe la forma sin contenido.
-			hub.broadcastApps(envelope("prompt.opened", opened), {
-				mode: "foreground",
-				filter: (c: AppConn) => c.deviceId === sealedFor && c.enc1 === true,
-			});
-			hub.broadcastApps(envelope("prompt.opened", withoutSealedContent(opened)), {
-				mode: "foreground",
-				filter: (c: AppConn) => c.deviceId !== sealedFor || c.enc1 !== true,
-			});
+		const opened = summaries.prompt(row);
+		const agentRedacted = agentRow?.redacted === 1;
+		const redactedForm = withoutSealedContent(opened as unknown as Record<string, unknown>) as unknown as Prompt;
+		// Redaction always takes precedence over sealed content; sealed prompts are scoped strictly to sealedFor+enc1.
+		if (agentRedacted) {
+			hub.broadcastApps(envelope("prompt.opened", redactedForm), { mode: "foreground" });
 		} else {
-			// Sellado sin destinatario declarado: nadie puede abrirlo, así que no se difunde.
-			hub.broadcastApps(envelope("prompt.opened", withoutSealedContent(opened)), { mode: "foreground" });
+			const carried = carriesSealedText(opened as Parameters<typeof carriesSealedText>[0]);
+			const sealedFor = typeof opened.sealedFor === "string" ? opened.sealedFor : null;
+			if (!carried) {
+				hub.broadcastApps(envelope("prompt.opened", projectPromptForViewer(opened, { deviceId: "", enc1: false })), {
+					mode: "foreground",
+				});
+			} else if (sealedFor) {
+				hub.broadcastApps(
+					envelope("prompt.opened", projectPromptForViewer(opened, { deviceId: sealedFor, enc1: true })),
+					{
+						mode: "foreground",
+						filter: (c: AppConn) => c.deviceId === sealedFor && c.enc1 === true,
+					},
+				);
+				hub.broadcastApps(envelope("prompt.opened", redactedForm), {
+					mode: "foreground",
+					filter: (c: AppConn) => c.deviceId !== sealedFor || c.enc1 !== true,
+				});
+			} else {
+				hub.broadcastApps(envelope("prompt.opened", redactedForm), { mode: "foreground" });
+			}
 		}
 		dispatcher.promptOpened(row);
 		publisher.agent(agentId);
-		const a = repos.agents.get(agentId);
-		if (a) publisher.machine(a.machine_id);
+		if (agentRow) publisher.machine(agentRow.machine_id);
 	}
 
 	/** Respuesta de una app (WS o HTTP). Atómica: sólo la primera gana. */
@@ -96,7 +101,12 @@ export class PromptService {
 			return { ok: true, queued: true };
 		}
 		this.answerReqs.set(promptId, { conn: via.conn ?? null, reqId: via.reqId, deviceId });
-		agentConn.send(envelope("prompt.answer", { promptId, answer, deviceId }));
+		const sent = agentConn.send(envelope("prompt.answer", { promptId, answer, deviceId }));
+		if (!sent) {
+			this.answerReqs.delete(promptId);
+			this.c().dispatcher.promptCancelled(promptId, deviceId);
+			return { ok: true, queued: true };
+		}
 		return { ok: true, queued: false };
 	}
 
@@ -134,9 +144,20 @@ export class PromptService {
 		const req = this.answerReqs.get(r.promptId);
 		this.answerReqs.delete(r.promptId);
 		const state = r.by === "cancelled" ? "cancelled" : r.by === "timeout" ? "expired" : "resolved";
-		const prev = repos.prompts.close(r.promptId, state, r.by, r.answer ?? null, Date.now());
+		let storedAnswer: Answer | null = null;
+		if (r.by === "remote" && r.answer == null && row.answer) {
+			try {
+				storedAnswer = JSON.parse(row.answer) as Answer;
+			} catch {
+				storedAnswer = null;
+			}
+		}
+		const effectiveAnswer = r.answer ?? (r.by === "remote" ? storedAnswer : null);
+		const prev = repos.prompts.close(r.promptId, state, r.by, effectiveAnswer, Date.now());
 		if (prev) {
-			this.afterClose(prev, r.by, r.answer ?? null, r.byDeviceId ?? null);
+			const effectiveByDeviceId =
+				r.byDeviceId ?? (r.by === "remote" ? (prev.answered_by_device ?? req?.deviceId ?? null) : null);
+			this.afterClose(prev, r.by, effectiveAnswer, effectiveByDeviceId);
 			if (r.by !== "remote" && req?.conn) {
 				req.conn.send(
 					envelope(
@@ -171,12 +192,31 @@ export class PromptService {
 		log.info({ promptId: prev.id, agentId: prev.agent_id, by }, "prompt cerrado");
 		this.answerReqs.delete(prev.id);
 		mesh.invalidate();
-		const body: PromptResolved = { promptId: prev.id, by, answer };
-		if (byDeviceId) body.byDeviceId = byDeviceId;
-		hub.broadcastApps(envelope("prompt.resolved", body), { mode: "foreground" });
+		const a = repos.agents.get(prev.agent_id);
+		const effectiveAnswer = a?.redacted === 1 ? null : answer;
+		if (effectiveAnswer !== null && hasSealed(effectiveAnswer)) {
+			const withoutAnswer: PromptResolved = { promptId: prev.id, by, answer: null };
+			if (byDeviceId) withoutAnswer.byDeviceId = byDeviceId;
+			if (byDeviceId) {
+				const withAnswer: PromptResolved = { promptId: prev.id, by, answer: effectiveAnswer, byDeviceId };
+				hub.broadcastApps(envelope("prompt.resolved", withAnswer), {
+					mode: "foreground",
+					filter: (c: AppConn) => c.deviceId === byDeviceId && c.enc1 === true,
+				});
+				hub.broadcastApps(envelope("prompt.resolved", withoutAnswer), {
+					mode: "foreground",
+					filter: (c: AppConn) => c.deviceId !== byDeviceId || c.enc1 !== true,
+				});
+			} else {
+				hub.broadcastApps(envelope("prompt.resolved", withoutAnswer), { mode: "foreground" });
+			}
+		} else {
+			const body: PromptResolved = { promptId: prev.id, by, answer: effectiveAnswer };
+			if (byDeviceId) body.byDeviceId = byDeviceId;
+			hub.broadcastApps(envelope("prompt.resolved", body), { mode: "foreground" });
+		}
 		dispatcher.promptCancelled(prev.id, by === "remote" ? byDeviceId : null);
 		publisher.agent(prev.agent_id);
-		const a = repos.agents.get(prev.agent_id);
 		if (a) publisher.machine(a.machine_id);
 	}
 

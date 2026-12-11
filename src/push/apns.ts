@@ -111,6 +111,14 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 	const timeoutMs = options.timeoutMs ?? APNS_TIMEOUT_MS;
 	const idleTimeoutMs = options.idleTimeoutMs ?? APNS_IDLE_TIMEOUT_MS;
 	const sessions = new Map<string, ApnsHttp2Client>();
+	const sessionErrorListeners = new WeakMap<ApnsHttp2Client, Set<(error: Error) => void>>();
+	const notifySessionError = (session: ApnsHttp2Client, error: Error): void => {
+		const listeners = sessionErrorListeners.get(session);
+		if (!listeners || listeners.size === 0) return;
+		const snapshot = [...listeners];
+		listeners.clear();
+		for (const listener of snapshot) listener(error);
+	};
 	const destroySession = (session: ApnsHttp2Client): void => {
 		try {
 			if (typeof session.destroy === "function") session.destroy();
@@ -127,12 +135,21 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 		const existing = sessions.get(authority);
 		if (existing && !existing.closed && !existing.destroyed) return existing;
 		const session = clientFactory(authority);
-		const evictAndDestroy = () => evictSession(authority, session, true);
+		const listeners = new Set<(error: Error) => void>();
+		sessionErrorListeners.set(session, listeners);
+		const onSessionError = (err: Error) => {
+			evictSession(authority, session, true);
+			notifySessionError(session, err);
+		};
+		const evictAndDestroy = () => {
+			evictSession(authority, session, true);
+			notifySessionError(session, new ApnsError("apns/session-error", 0, "sesión APNs cerrada"));
+		};
 		const evictOnly = () => evictSession(authority, session, false);
 		if (typeof session.on === "function") {
-			session.on("error", evictAndDestroy);
+			session.on("error", onSessionError);
 		} else {
-			session.once("error", evictAndDestroy);
+			session.once("error", onSessionError);
 		}
 		session.once?.("close", evictOnly);
 		session.once?.("goaway", evictAndDestroy);
@@ -157,18 +174,23 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 			let settled = false;
 			let timer: NodeJS.Timeout | undefined;
 			const chunks: Buffer[] = [];
+			const listeners = sessionErrorListeners.get(session);
 			const cleanup = () => {
 				if (timer !== undefined) {
 					clearTimeout(timer);
 					timer = undefined;
 				}
-				session.off?.("error", fail);
+				listeners?.delete(fail);
 			};
 			const fail = (error: Error) => {
 				if (settled) return;
 				settled = true;
 				cleanup();
-				reject(error);
+				if (error instanceof ApnsError || (error as { code?: unknown }).code) {
+					reject(error);
+				} else {
+					reject(new ApnsError("apns/session-error", 0, error.message || "error de sesión APNs"));
+				}
 			};
 			let req: ApnsHttp2Stream;
 			try {
@@ -187,11 +209,7 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 				reject(err as Error);
 				return;
 			}
-			if (typeof session.on === "function") {
-				session.on("error", fail);
-			} else {
-				session.once("error", fail);
-			}
+			listeners?.add(fail);
 			req.once("response", (headers) => {
 				status = Number(headers[":status"] ?? 0);
 			});
@@ -258,11 +276,8 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 		},
 		close() {
 			for (const s of sessions.values()) {
-				try {
-					s.close();
-				} catch {
-					// ignore
-				}
+				notifySessionError(s, new ApnsError("apns/session-error", 0, "APNs cerrado"));
+				destroySession(s);
 			}
 			sessions.clear();
 		},

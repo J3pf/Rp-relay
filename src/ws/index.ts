@@ -156,6 +156,10 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 		checkLimits: ((row: T) => string | null) | null,
 		onAuthed: (ws: WebSocket, row: T) => void,
 	) => {
+		if (Math.max(activeWs.size, ctx.hub.size) >= ctx.config.limits.maxWsTotal) {
+			reject("503 Service Unavailable");
+			return;
+		}
 		if (!auth.ok) {
 			if (!checkFailedUpgradeRate(remoteIp)) {
 				reject("429 Too Many Requests");
@@ -163,12 +167,13 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 			}
 			wss.handleUpgrade(req, socket, head, (ws) => {
 				ws.on("error", () => {});
+				const timer = setTimeout(() => {
+					if (ws.readyState !== ws.CLOSED) ws.terminate();
+				}, 2_000);
+				timer.unref();
+				ws.once("close", () => clearTimeout(timer));
 				ws.close(CloseCode.Unauthorized, `unauthorized: ${auth.reason}`);
 			});
-			return;
-		}
-		if (Math.max(activeWs.size, ctx.hub.size) >= ctx.config.limits.maxWsTotal) {
-			reject("503 Service Unavailable");
 			return;
 		}
 		const limitErr = checkLimits?.(auth.row);

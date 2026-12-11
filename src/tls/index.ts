@@ -1,5 +1,5 @@
 import { X509Certificate } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { createSecureContext } from "node:tls";
@@ -87,8 +87,15 @@ export class AcmeChallengeServer {
 			res.writeHead(301, { Location: parsed.toString() }).end();
 		});
 		await new Promise<void>((resolve, reject) => {
-			this.server!.once("error", reject);
-			this.server!.listen(port, host, () => resolve());
+			const onStartupError = (err: Error) => reject(err);
+			this.server!.once("error", onStartupError);
+			this.server!.listen(port, host, () => {
+				this.server!.off("error", onStartupError);
+				resolve();
+			});
+		});
+		this.server.on("error", (err) => {
+			this.log.warn({ err: err.message }, "error en servidor HTTP-01 de ACME");
 		});
 		const addr = this.server.address();
 		const p = typeof addr === "object" && addr ? addr.port : port;
@@ -157,14 +164,31 @@ export async function ensureAcmeCert(
 		}
 		const certTmp = `${certFile}.tmp`;
 		const keyTmp = `${keyFile}.tmp`;
+		const certBak = `${certFile}.bak`;
+		let hadExistingCert = false;
+		let certSwapped = false;
 		try {
 			writeFileSync(certTmp, certBuf, { mode: 0o600 });
 			writeFileSync(keyTmp, keyBuf, { mode: 0o600 });
+			if (existsSync(certFile)) {
+				copyFileSync(certFile, certBak);
+				hadExistingCert = true;
+			}
 			renameSync(certTmp, certFile);
+			certSwapped = true;
 			renameSync(keyTmp, keyFile);
+			if (hadExistingCert) rmSync(certBak, { force: true });
 		} catch (writeErr) {
+			if (certSwapped && hadExistingCert && existsSync(certBak)) {
+				try {
+					renameSync(certBak, certFile);
+				} catch {
+					// best-effort rollback
+				}
+			}
 			rmSync(certTmp, { force: true });
 			rmSync(keyTmp, { force: true });
+			rmSync(certBak, { force: true });
 			throw writeErr;
 		}
 	} catch (e) {

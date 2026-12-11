@@ -80,7 +80,7 @@ docker pull ghcr.io/j3pf/rp-relay:0.12.0
 ### Rutas estándar del sistema
 
 - **Configuración**: `/etc/rp-relay/config.json` (`root:rp-relay`, `640`)
-- **Directorio de datos**: `/var/lib/rp-relay/` (`rp-relay:rp-relay`, `750`): `relay.db`, `blobs/`, `backups/`, `admin.token`
+- **Directorio de datos**: `/var/lib/rp-relay/` (`rp-relay:rp-relay`, `700`): `relay.db`, `blobs/`, `backups/`, `admin.token`
 - **Servicio systemd**: `/etc/systemd/system/rp-relay.service` (`Type=notify`, `WatchdogSec=30`, usuario `rp-relay`)
 - **Binario CLI**: `/usr/bin/rp-relay`
 

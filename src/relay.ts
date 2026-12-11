@@ -67,6 +67,7 @@ export class Relay {
 	private ws?: { close(): void };
 	private longPoll?: LongPollRegistry;
 	private timers: NodeJS.Timeout[] = [];
+	private inFlightTasks = new Set<Promise<void>>();
 	private acme: AcmeChallengeServer | null = null;
 	private stopped = false;
 	private tlsActive = false;
@@ -190,8 +191,8 @@ export class Relay {
 			this.longPoll = new LongPollRegistry(() => ctx);
 			this.app = await buildHttp({ config, log, c: () => ctx, longPoll: this.longPoll, https: tlsMaterial });
 			this.ws = attachWebSockets(this.app.server, () => ctx);
-			ctx.agents.boot();
 			await this.app.listen({ host: config.listen.host, port: config.listen.port });
+			ctx.agents.boot();
 			log.info(
 				{ ...this.address, tls: this.tlsActive, fcm: ctx.dispatcher.fcmEnabled, apns: ctx.dispatcher.apnsEnabled },
 				"rp-relay escuchando",
@@ -229,20 +230,37 @@ export class Relay {
 		const acme = this.acme;
 		this.acme = null;
 		if (acme) await run("acme", () => acme.close());
+		await run("agents", () => this.ctx.agents.dispose());
+		await run("messages", () => this.ctx.messages.dispose());
+		await run("publisher", () => this.ctx.publisher.dispose());
+		await run("mesh", () => this.ctx.mesh.dispose());
+		await run("hosts", () => this.ctx.hosts.dispose());
+		await run("dispatcher", () => this.ctx.dispatcher.close());
 		this.tlsActive = false;
+	}
+
+	private trackTask(fn: () => void | Promise<void>, label: string): Promise<void> {
+		const task = Promise.resolve()
+			.then(fn)
+			.catch((e) => this.log.warn({ err: e instanceof Error ? e.message : String(e) }, label))
+			.finally(() => {
+				this.inFlightTasks.delete(task);
+			});
+		this.inFlightTasks.add(task);
+		return task;
 	}
 
 	private every(ms: number, fn: () => void | Promise<void>): void {
 		let running = false;
 		const t = setInterval(() => {
-			if (running) return;
+			if (running || this.stopped) return;
 			running = true;
-			Promise.resolve()
-				.then(fn)
-				.catch((e) => this.log.warn({ err: e instanceof Error ? e.message : String(e) }, "tarea periódica fallida"))
-				.finally(() => {
-					running = false;
-				});
+			void this.trackTask(async () => {
+				if (this.stopped || !this.db.open) return;
+				await fn();
+			}, "tarea periódica fallida").finally(() => {
+				running = false;
+			});
 		}, ms);
 		t.unref();
 		this.timers.push(t);
@@ -258,10 +276,10 @@ export class Relay {
 			const s = await runRetention(ctx);
 			log.info(s, "retención ejecutada");
 		});
-		const first = setTimeout(
-			() => void runRetention(ctx).catch((e) => log.warn({ err: (e as Error).message }, "retención inicial fallida")),
-			5_000,
-		);
+		const first = setTimeout(() => {
+			if (this.stopped || !this.db.open) return;
+			void this.trackTask(() => runRetention(ctx).then(() => undefined), "retención inicial fallida");
+		}, 5_000);
 		first.unref();
 		this.timers.push(first);
 		if (config.profile !== "single-host") {
@@ -365,6 +383,19 @@ export class Relay {
 			await runStep("mesh", () => ctx.mesh.dispose());
 			await runStep("hosts", () => ctx.hosts.dispose());
 			await runStep("dispatcher", () => ctx.dispatcher.close());
+			if (this.inFlightTasks.size > 0) {
+				await runStep("in_flight_tasks", async () => {
+					let timer: NodeJS.Timeout | undefined;
+					await Promise.race([
+						Promise.allSettled([...this.inFlightTasks]),
+						new Promise<void>((resolve) => {
+							timer = setTimeout(resolve, 5_000);
+							timer.unref();
+						}),
+					]);
+					if (timer) clearTimeout(timer);
+				});
+			}
 		} finally {
 			try {
 				this.db.pragma("wal_checkpoint(TRUNCATE)");

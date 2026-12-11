@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	Client,
 	cleanup,
@@ -124,12 +124,16 @@ describe("remote localhost dev-server preview tunnel", () => {
 		const closedPortRes = await fetch(`${t.http}/preview/${token}/`);
 		expect(closedPortRes.status).toBe(404);
 
-		// Re-open port, then test expiry returns 404
+		// Re-open port, then test expiry returns 404 via clock advancement
 		agent.send("agent.statuses", { items: { "rp:ports": "5173:vite" } });
 		await app.next((e) => e.t === "agents.update" && (e.d as any).upsert?.[0]?.devPorts?.[0]?.port === 5173);
-		t.relay.ctx.preview.expireForTest(token);
-		const expiredRes = await fetch(`${t.http}/preview/${token}/`);
-		expect(expiredRes.status).toBe(404);
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16 * 60_000);
+		try {
+			const expiredRes = await fetch(`${t.http}/preview/${token}/`);
+			expect(expiredRes.status).toBe(404);
+		} finally {
+			nowSpy.mockRestore();
+		}
 
 		// Revoked device is dynamically blocked even on a fresh token
 		const req2 = app.send("host.preview.open", { machineId: m.machineId, agentId, port: 5173 });

@@ -10,6 +10,7 @@ export const PushKind = Type.Union([
 	Type.Literal("terminal_wait"),
 	Type.Literal("test"),
 ]);
+export type PushKind = Static<typeof PushKind>;
 
 /** Cuerpo (descifrado) de `k=prompt` (PROTOCOLO §8.1). */
 export const PushPromptBody = Type.Object({

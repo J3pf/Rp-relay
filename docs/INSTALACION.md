@@ -96,12 +96,13 @@ El teléfono necesita Tailscale activo. FCM, si lo configuras, sigue funcionando
 | `publicUrl` | `http://127.0.0.1:8787` | `RP_PUBLIC_URL` | URL que verán app y plugins (QR de emparejamiento) |
 | `dataDir` | `/var/lib/rp-relay` | `RP_DATA_DIR` | `relay.db`, `blobs/`, `backups/`, `admin.token`, `acme/` |
 | `relayName` | `rp-relay` | `RP_RELAY_NAME` | Nombre mostrado en la app |
-| `logLevel` | `info` | `LOG_LEVEL` | `trace` incluiría contenido; el resto sólo tamaños e ids |
+| `logLevel` | `info` | `LOG_LEVEL` / `RP_LOG_LEVEL` | Nivel de log (`trace` omite cuerpos de payload y redacta secretos) |
 | `trustProxy` | auto | `RP_TRUST_PROXY` | Confiar en `X-Forwarded-For` (auto si escucha en loopback) |
 | `fcm.serviceAccountFile` | — | `RP_FCM_SERVICE_ACCOUNT_FILE` | Activa FCM (opcional) |
+| `apns.*` | — | `RP_APNS_KEY_ID` / `RP_APNS_TEAM_ID` / `RP_APNS_KEY_FILE` / `RP_APNS_BUNDLE_ID` (`RP_APNS_TOPIC`) / `RP_APNS_ENV` | Activa APNs HTTP/2 para iOS (opcional) |
 | `tls` | — | `RP_TLS_CERT`+`RP_TLS_KEY` / `RP_ACME_DOMAIN`+`RP_ACME_EMAIL` | TLS integrado |
-| `backup` | `{enabled:true, intervalMinutes:60, keepDays:7}` | `RP_BACKUP_ENABLED` / `RP_BACKUP_INTERVAL_MINUTES` / `RP_BACKUP_KEEP_DAYS` | Copias `VACUUM INTO` |
-| `limits.blobMaxBytes` | 26214400 | `RP_BLOB_MAX_BYTES` | Tamaño máx. de un adjunto |
+| `backup` | `{enabled:true, intervalMinutes:60, keepDays:7}` | `RP_BACKUP_ENABLED` / `RP_BACKUP_INTERVAL_MINUTES` / `RP_BACKUP_KEEP_DAYS` | Copias `VACUUM INTO` / backup incremental |
+| `limits.blobMaxBytes` / `blobTotalMaxBytes` | 26214400 / 1073741824 | `RP_BLOB_MAX_BYTES` / `RP_BLOB_TOTAL_MAX_BYTES` | Tamaño máx. por adjunto y cuota total |
 | `limits.blobTtlDays` | 7 | `RP_BLOB_TTL_DAYS` | Caducidad de adjuntos |
 | `limits.eventRetentionDays` / `eventsPerAgent` | 7 / 5000 | `RP_EVENT_RETENTION_DAYS` / `RP_EVENTS_PER_AGENT` | Retención del historial |
 | `limits.offlineAgentRetentionDays` / `promptRetentionDays` | 7 / 30 | `RP_OFFLINE_AGENT_RETENTION_DAYS` / `RP_PROMPT_RETENTION_DAYS` | Retención de agentes offline y prompts cerrados |
@@ -109,6 +110,7 @@ El teléfono necesita Tailscale activo. FCM, si lo configuras, sigue funcionando
 | `limits.userMessageTimeoutMs` | 10000 | `RP_USER_MESSAGE_TIMEOUT_MS` | Espera del `user.message.ack` del plugin |
 | `limits.maxBufferedBytes` / `hardBufferedBytes` | 1 MiB / 16 MiB | `RP_MAX_BUFFERED_BYTES` / `RP_HARD_BUFFERED_BYTES` | Contrapresión por cliente (descarta deltas / cierra con 1013) |
 | `limits.pairAttemptsPerMinute` | 5 | `RP_PAIR_ATTEMPTS_PER_MINUTE` | Intentos de emparejamiento por IP y minuto |
+| `limits.directPingMs` | `300000` (`45000` en `single-host`) | `RP_DIRECT_PING_MS` | Intervalo de ping WS en canal `mode=direct` |
 
 ## Firebase (opcional: sólo mejora la batería del teléfono)
 
@@ -209,7 +211,7 @@ sudo lsof -i :8787
 1. **Restablecer la propiedad de los datos al usuario del servicio:**
    ```bash
    sudo chown -R rp-relay:rp-relay /var/lib/rp-relay
-   sudo chmod 750 /var/lib/rp-relay
+   sudo chmod 700 /var/lib/rp-relay
    ```
 2. **Asegurar el archivo de token administrativo (debe ser `600`):**
    ```bash
@@ -278,7 +280,7 @@ sudo ss -tulpn | grep -E "80|443"
    SQLite necesita crear archivos temporales auxiliares junto a `relay.db`. Si el directorio no tiene permisos de escritura para `rp-relay`, fallará con `database is locked`.
    ```bash
    sudo chown -R rp-relay:rp-relay /var/lib/rp-relay
-   sudo chmod 750 /var/lib/rp-relay
+   sudo chmod 700 /var/lib/rp-relay
    ```
 2. **Verificar integridad física de la base de datos:**
    ```bash

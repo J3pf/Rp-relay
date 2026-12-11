@@ -48,7 +48,8 @@ el descifrado falle, así que se fijan aquí):
 
 | Campo sellado | `t` | `id` |
 |---|---|---|
-| `prompt.open`: `title`, `message`, `options[].label` | `prompt.open` | `promptId` |
+| `prompt.open`: `title`, `message`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` |
+| `prompt.answer`: `text`, `answers[].text` | `prompt.answer` | `promptId` |
 | `prompt.settled.preview` | `prompt.settled` | `promptId` |
 | `agent.event.text` / `preview` / `detail` | `agent.event` | — (cadena vacía) |
 | `agent.snapshot[].lastPreview` | `agent.snapshot` | `seq` del mensaje |
@@ -68,19 +69,18 @@ respondida.
 Aditivo: las uniones aceptan la cadena en claro (v1) y el objeto sellado. Un cliente que no anuncia `enc1`
 sigue recibiendo y enviando texto en claro.
 
-**Implementado en 0.10.0** — estos son los únicos campos que el esquema acepta hoy como `string | sealed`:
+**Implementado en v0.12.0** — estos son los campos que el esquema acepta actualmente como `string | sealed`:
 
 | Mensaje | Campos |
 |---|---|
-| `prompt.open` | `title`, `message`, `options[].label` |
+| `prompt.open` | `title`, `message`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` |
 | `prompt.open.sealedFor` | dispositivo destinatario del contenido sellado (la clave es del par máquina ⇄ dispositivo) |
 | push del prompt (cuerpo por dispositivo) | el objeto sellado completo (`push[]`) |
+| `user.message` | `text` |
+| `prompt.answer` / `POST /v1/prompts/{id}/answer` | `answer.text`, `answer.answers[].text` |
 
-**Pendiente, no implementado en 0.10.0** — el esquema todavía los fuerza a cadena en claro y un peer que
-los envíe sellados ve su frame rechazado:
+**Pendiente (no implementado en v0.12.0)** — el esquema todavía los mantiene en claro:
 
-- `user.message.text`
-- `prompt.answer` / `app.prompt_answer` (texto libre)
 - `agent.event`: `text`, `preview`, `detail`
 - `prompt.settled.preview`
 - `agent.snapshot[].lastPreview`
@@ -107,8 +107,9 @@ AAD_chunk         = keyIdEmisor || 0x00 || "blob" || 0x00 || nonceBase || índic
 
 ## 6. Capacidades
 
-- `agent.welcome` y cada elemento de `agents.update` ganan `caps: string[]`; valor nuevo: `"enc1"`.
-- `app.welcome` gana `caps: string[]`.
+- `MachineSummary` (en `app.welcome.machines`, `machines.update` y `GET /v1/machines`) emite `caps: ["enc1"]` cuando la máquina registró `pubkey`.
+- Cada entrada de `AgentDeviceEntry` (en `agent.welcome.devices` y `agent.devices.update`) emite `caps: ["enc1"]`.
+- `app.hello` acepta `caps: string[]` (donde `"enc1"` habilita la entrega de contenido sellado a esa conexión). Los campos opcionales `caps` en `agent.welcome`, `agents.update` y `app.welcome` se reservan en el esquema para evolución futura.
 - Regla de activación: un mensaje se sella **sólo si** el emisor tiene la clave pública del par, la tiene
   pinneada (§7) y el otro extremo anunció `enc1`. En cualquier otro caso se envía en claro y la UI indica
   "sin cifrado de extremo a extremo" para esa máquina.
@@ -201,10 +202,13 @@ documenta en el release.
 - El relay **nunca** descifra ni valida contenido sellado: lo trata como cadena opaca para almacenar, paginar
   y reenviar.
 - El contenido sellado sólo se entrega a conexiones que anunciaron `enc1` **y** que pertenecen al dispositivo
-  para el que se selló (`prompt.open.sealedFor`); a las demás se les manda la forma sin contenido
-  (`redacted: true`), nunca datos cifrados que no pueden abrir. Sin `sealedFor`, el contenido sellado no se
-  difunde en `prompt.opened` y viaja únicamente en el push de cada dispositivo.
-- La redacción configurada gana siempre sobre el contenido sellado, tanto en el push como en `prompt.opened`.
+  para el que se selló (`prompt.open.sealedFor`); a las demás (incluidas respuestas de `GET /v1/prompts`,
+  `app.welcome.openPrompts` y `prompt.opened`) se les manda la forma sin contenido (`redacted: true`, sin `tool`,
+  `placeholder`, `sealedFor` ni `push`), nunca datos cifrados que no pueden abrir. Sin `sealedFor`, el contenido
+  sellado no se difunde y viaja únicamente en el push de cada dispositivo. En `prompt.resolved`, una respuesta con
+  `SealedText` sólo se entrega a conexiones `enc1` de `byDeviceId` (el resto recibe `answer: null`).
+- La redacción configurada (`agent.redacted === 1`) gana siempre sobre el contenido sellado en todas las superficies
+  (`push`, `prompt.opened`, `app.welcome.openPrompts`, `GET /v1/prompts` y `prompt.resolved`).
 
 ## 12. Pendiente de decidir en implementación (no bloquea el contrato)
 

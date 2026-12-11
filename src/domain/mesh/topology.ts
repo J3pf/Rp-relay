@@ -15,7 +15,7 @@ import { DAY } from "../../util/time.js";
 import { agentDisplayName, disambiguateAgentNames, groupDisplayLabel } from "../agentNames.js";
 
 export const MESH_EDGE_ACTIVE_MS = 20_000;
-const INITIATION_ACTIONS = new Set(["send", "ask", "handover", "message"]);
+export const INITIATION_ACTIONS = new Set(["send", "ask", "handover", "message"]);
 
 type TopologyMessage = {
 	fromAgentId: string;

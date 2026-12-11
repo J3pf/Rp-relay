@@ -1,3 +1,4 @@
+import { PushPromptBody, validateSchema } from "@j3pf/rp-protocol";
 import { describe, expect, it } from "vitest";
 import { fitApnsCollapseId } from "../src/push/apns.js";
 import { fitBody } from "../src/push/dispatcher.js";
@@ -51,5 +52,46 @@ describe("fitBody long-field guard", () => {
 		expect("category" in out).toBe(true);
 		expect(out.detail).toBeUndefined();
 		expect(out.preview).toBeUndefined();
+	});
+
+	it("preserves routing keys, danger, options[].id, and Sealed objects while staying PushPromptBody-valid on overflow", () => {
+		const sealedTitle = {
+			s: 1 as const,
+			k: "AbCdEfGhIjKlMnOpQrStUv",
+			n: "0123456789-_abcd",
+			c: "ciphertext-title-0123456789abcdef",
+		};
+		const input = {
+			pushId: "01JAAAAAAAAAAAAAAAAAAAAAAA",
+			promptId: "01JBBBBBBBBBBBBBBBBBBBBBBB",
+			agentId: "01JCCCCCCCCCCCCCCCCCCCCCCC:session-1",
+			agentLabel: "Very Long Agent Display Label ".repeat(20),
+			machineId: "01JDDDDDDDDDDDDDDDDDDDDDDD",
+			machineName: "Workstation ".repeat(40),
+			machineContext: "work-context-".repeat(20),
+			kind: "select" as const,
+			category: "permission" as const,
+			title: sealedTitle,
+			message: "M".repeat(3000),
+			options: [
+				{ id: "opt-allow-once", label: "Allow once ".repeat(150) },
+				{ id: "opt-deny", label: "Deny ".repeat(150) },
+			],
+			allowFreeText: true,
+			danger: "high" as const,
+		};
+
+		const out = fitBody(input, 2900);
+		expect(bytes(out)).toBeLessThanOrEqual(2900);
+		expect(validateSchema(PushPromptBody, out)).toEqual({ ok: true });
+		expect(out.promptId).toBe(input.promptId);
+		expect(out.agentId).toBe(input.agentId);
+		expect(out.pushId).toBe(input.pushId);
+		expect(out.machineId).toBe(input.machineId);
+		expect(out.kind).toBe("select");
+		expect(out.category).toBe("permission");
+		expect(out.danger).toBe("high");
+		expect(out.title).toEqual(sealedTitle);
+		expect(out.options.map((o) => o.id)).toEqual(["opt-allow-once", "opt-deny"]);
 	});
 });

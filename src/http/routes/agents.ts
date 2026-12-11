@@ -52,7 +52,8 @@ export function registerAgents(app: TypeBoxFastifyInstance, c: () => Ctx, auth: 
 				["open", "answered", "resolved", "cancelled", "expired"].includes(s),
 			);
 			if (valid.length === 0) throw new RelayError("bad_request", "state inválido");
-			return { prompts: summaries.prompts(repos.prompts.list(valid)) };
+			const viewer = { deviceId: req.device!.id, enc1: Boolean(req.device!.pubkey) };
+			return { prompts: summaries.prompts(repos.prompts.list(valid), viewer) };
 		},
 	);
 

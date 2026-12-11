@@ -43,7 +43,26 @@ const STRIP_RES_HEADERS = new Set([
 	"referrer-policy",
 	"x-robots-tag",
 	"set-cookie",
+	"service-worker-allowed",
+	"access-control-expose-headers",
+	"strict-transport-security",
+	"clear-site-data",
+	"nel",
+	"report-to",
+	"cross-origin-resource-policy",
 ]);
+
+const ALLOWED_MUTATING_FETCH_SITES = new Set(["same-origin", "none"]);
+
+function isSameOriginHeader(originHeader: string, req: FastifyRequest): boolean {
+	try {
+		const parsed = new URL(originHeader);
+		const host = req.headers.host;
+		return Boolean(host) && parsed.host.toLowerCase() === host!.toLowerCase();
+	} catch {
+		return false;
+	}
+}
 
 function extractTargetPath(rawUrl: string, token: string): string | null {
 	const prefix = `/preview/${token}`;
@@ -144,18 +163,34 @@ async function proxyPreviewRequest(
 		return reply.code(413).type("text/plain; charset=utf-8").send("Request body too large");
 	}
 
-	const res = await c().hosts.request(check.session.machineId, "host.tunnel.http.req", {
-		port: check.session.port,
-		method,
-		path: targetPath,
-		headers: sanitizeRequestHeaders(req.headers),
-		...(encoded.bodyBase64 ? { bodyBase64: encoded.bodyBase64 } : {}),
-	});
+	const ac = new AbortController();
+	const onClose = () => {
+		if (!reply.raw.writableEnded) ac.abort();
+	};
+	reply.raw.once("close", onClose);
+	let res: Awaited<ReturnType<Ctx["hosts"]["request"]>>;
+	try {
+		res = await c().hosts.request(
+			check.session.machineId,
+			"host.tunnel.http.req",
+			{
+				port: check.session.port,
+				method,
+				path: targetPath,
+				headers: sanitizeRequestHeaders(req.headers),
+				...(encoded.bodyBase64 ? { bodyBase64: encoded.bodyBase64 } : {}),
+			},
+			{ signal: ac.signal },
+		);
+	} finally {
+		reply.raw.off("close", onClose);
+	}
 
 	reply
 		.header("X-Robots-Tag", "noindex, nofollow")
 		.header("Cache-Control", "no-store")
-		.header("Referrer-Policy", "no-referrer");
+		.header("Referrer-Policy", "no-referrer")
+		.header("Cross-Origin-Resource-Policy", "same-origin");
 
 	if (!res.ok) {
 		const status = res.code === "host_offline" ? 502 : res.code === "timeout" ? 504 : 502;
@@ -172,7 +207,7 @@ async function proxyPreviewRequest(
 
 	for (const [rawKey, rawVal] of Object.entries(payload.headers ?? {})) {
 		const key = rawKey.toLowerCase();
-		if (STRIP_RES_HEADERS.has(key)) continue;
+		if (STRIP_RES_HEADERS.has(key) || key.startsWith("access-control-allow-")) continue;
 		if (key === "location") {
 			if (rawVal.startsWith("//")) continue;
 			if (opts.rewriteLocations && rawVal.startsWith("/")) {
@@ -187,7 +222,8 @@ async function proxyPreviewRequest(
 	reply
 		.header("X-Robots-Tag", "noindex, nofollow")
 		.header("Cache-Control", "no-store")
-		.header("Referrer-Policy", "no-referrer");
+		.header("Referrer-Policy", "no-referrer")
+		.header("Cross-Origin-Resource-Policy", "same-origin");
 	if (opts.setCookie) {
 		reply.header("Set-Cookie", buildPreviewSessionCookie(token, req));
 	}
@@ -215,14 +251,31 @@ export async function tryHandlePreviewFallback(
 	const method = req.method.toUpperCase();
 	let bodyOverride: Buffer | undefined;
 	if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-		const fetchSite = String(req.headers["sec-fetch-site"] ?? "").toLowerCase();
-		if (fetchSite === "cross-site") {
+		const rawFetchSite = req.headers["sec-fetch-site"];
+		const fetchSite = typeof rawFetchSite === "string" ? rawFetchSite.trim().toLowerCase() : "";
+		const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+		const blockedByFetchSite = fetchSite !== "" && !ALLOWED_MUTATING_FETCH_SITES.has(fetchSite);
+		const blockedByOrigin = fetchSite === "" && originHeader !== "" && !isSameOriginHeader(originHeader, req);
+		if (blockedByFetchSite || blockedByOrigin) {
 			await reply
 				.code(403)
 				.header("X-Robots-Tag", "noindex, nofollow")
 				.header("Cache-Control", "no-store")
+				.header("Cross-Origin-Resource-Policy", "same-origin")
 				.type("text/plain; charset=utf-8")
 				.send("Cross-site preview request blocked");
+			return true;
+		}
+		// Validate the preview token before buffering any request body to avoid unauthenticated memory consumption.
+		const check = c().preview.validate(token);
+		if (!check.ok) {
+			await reply
+				.code(check.status)
+				.header("X-Robots-Tag", "noindex, nofollow")
+				.header("Cache-Control", "no-store")
+				.header("Cross-Origin-Resource-Policy", "same-origin")
+				.type("text/plain; charset=utf-8")
+				.send(check.message);
 			return true;
 		}
 		if (req.body === undefined) {
@@ -232,6 +285,7 @@ export async function tryHandlePreviewFallback(
 					.code(413)
 					.header("X-Robots-Tag", "noindex, nofollow")
 					.header("Cache-Control", "no-store")
+					.header("Cross-Origin-Resource-Policy", "same-origin")
 					.type("text/plain; charset=utf-8")
 					.send("Request body too large");
 				return true;

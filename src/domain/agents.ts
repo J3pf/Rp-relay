@@ -17,7 +17,9 @@ import type { AgentRow, MachineRow } from "../db/repos/index.js";
 import { RelayError } from "../util/errors.js";
 import { DAY } from "../util/time.js";
 import type { AgentConn } from "../ws/conn.js";
-import { resolvePeerAgentId, resolvePeerAgentIdFromReply } from "./peerResolution.js";
+import { commMayMatchAgent, resolvePeerAgentId, resolvePeerAgentIdFromReply } from "./peerResolution.js";
+
+const MAX_DEVICE_DIRECTORY_ENTRIES = 64;
 
 const UNRESOLVED_COMM_LIMIT = 500;
 const ACTIVITY_TOUCH_THROTTLE_MS = 15_000;
@@ -107,7 +109,9 @@ export class AgentService {
 		else mesh.clearNodeMeta(h.agentId);
 		mesh.invalidate();
 
+		const openPromptIds = new Set((h.openPrompts ?? []).map((p) => p.promptId));
 		const pendingAnswers = repos.prompts.pendingAnswers(h.agentId).flatMap((p) => {
+			if (!openPromptIds.has(p.id)) return [];
 			try {
 				return [
 					{
@@ -179,19 +183,10 @@ export class AgentService {
 			repos.agents.setPreview(conn.agentId, latestPreview);
 		}
 		mesh.invalidate();
-		let snapshotHistoryRaw: string | undefined;
-		let snapshotHistoryEnv: ReturnType<typeof envelope> | undefined;
-		for (const app of hub.subscribers(conn.agentId)) {
-			if (!snapshotHistoryEnv) {
-				const { needsResync: _nr, ...body } = history.build(conn.agentId, null, null);
-				snapshotHistoryEnv = envelope("agent.history", body);
-			}
-			if (app.sendSerialized) {
-				snapshotHistoryRaw ??= JSON.stringify(snapshotHistoryEnv);
-				hub.sendAppSerialized(app, snapshotHistoryRaw, false);
-			} else {
-				hub.sendApp(app, snapshotHistoryEnv, false);
-			}
+		const subscribers = [...hub.subscribers(conn.agentId)];
+		if (subscribers.length > 0) {
+			const { needsResync: _nr, ...body } = history.build(conn.agentId, null, null);
+			hub.sendApps(subscribers, envelope("agent.history", body), false);
 		}
 		// los suscriptores que esperaban un historial sin snapshot pueden pedirlo de nuevo; avisamos con agents.update
 		publisher.agent(conn.agentId);
@@ -201,35 +196,7 @@ export class AgentService {
 		const { repos } = this.c();
 		const unresolved = repos.comms.listUnresolved(Date.now() - DAY, UNRESOLVED_COMM_LIMIT);
 		if (unresolved.length === 0) return;
-		const matching = target
-			? unresolved.filter((comm) => {
-					if (comm.agent_id === target.id) return false;
-					if (comm.reply_to !== null) return true;
-					if (comm.peer_session_id !== null) {
-						if (comm.peer_session_id === target.session_id) return true;
-						if (
-							comm.peer_session_id.length >= 8 &&
-							(target.session_id.startsWith(comm.peer_session_id) || target.id.startsWith(comm.peer_session_id))
-						) {
-							return true;
-						}
-					}
-					if (
-						comm.peer_ref !== null &&
-						comm.peer_ref.length >= 8 &&
-						(target.session_id.startsWith(comm.peer_ref) || target.id.startsWith(comm.peer_ref))
-					) {
-						return true;
-					}
-					if (
-						target.session_name !== null &&
-						(comm.peer_name === target.session_name || comm.peer_ref === target.session_name)
-					) {
-						return true;
-					}
-					return false;
-				})
-			: unresolved;
+		const matching = target ? unresolved.filter((comm) => commMayMatchAgent(comm, target)) : unresolved;
 		if (matching.length === 0) return;
 		const allAgents = repos.agents.list();
 		const agentsById = new Map(allAgents.map((agent) => [agent.id, agent]));
@@ -408,16 +375,7 @@ export class AgentService {
 		}
 
 		const out = envelope("agent.event", { agentId, epoch: ev.epoch, seq: ev.seq, e });
-		const droppable = isDroppableEvent(e.type);
-		let raw: string | undefined;
-		for (const app of hub.subscribers(agentId)) {
-			if (app.sendSerialized) {
-				raw ??= JSON.stringify(out);
-				hub.sendAppSerialized(app, raw, droppable);
-			} else {
-				hub.sendApp(app, out, droppable);
-			}
-		}
+		hub.sendApps(hub.subscribers(agentId), out, isDroppableEvent(e.type));
 		if (outcome.agentChanged) publisher.agent(agentId);
 	}
 
@@ -577,10 +535,12 @@ export class AgentService {
 	} {
 		const { repos, summaries } = this.c();
 		const limit = args.limit ?? 50;
-		const rows = repos.agents.listArchived(limit, args.before, args.machineId);
+		const rows = repos.agents.listArchived(limit + 1, args.before, args.machineId);
+		const hasMore = rows.length > limit;
+		const page = hasMore ? rows.slice(0, limit) : rows;
 		return {
-			agents: summaries.archived(rows),
-			nextBefore: rows.length === limit ? rows[rows.length - 1]!.archived_at : null,
+			agents: summaries.archived(page),
+			nextBefore: hasMore ? (page[page.length - 1]?.archived_at ?? null) : null,
 		};
 	}
 
@@ -635,7 +595,14 @@ export class AgentService {
 	activeDeviceDirectory(): Array<{ deviceId: string; pubkey: string; caps: Array<"enc1"> }> {
 		return this.c()
 			.repos.devices.active()
-			.filter((d) => d.pubkey)
+			.filter((d) => Boolean(d.pubkey))
+			.sort(
+				(a, b) =>
+					(b.last_seen_at ?? b.created_at) - (a.last_seen_at ?? a.created_at) ||
+					b.created_at - a.created_at ||
+					a.id.localeCompare(b.id),
+			)
+			.slice(0, MAX_DEVICE_DIRECTORY_ENTRIES)
 			.map((d) => ({ deviceId: d.id, pubkey: d.pubkey as string, caps: ["enc1"] }));
 	}
 
