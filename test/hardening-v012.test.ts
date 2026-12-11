@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { AgentWelcome, carriesSealedText, ErrorCode, newMessageId, Prompt, validateSchema } from "@j3pf/rp-protocol";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { startEmbedded } from "../src/embedded.js";
 import { createApnsSender } from "../src/push/apns.js";
@@ -549,6 +549,58 @@ describe("4R v0.12 hardening regressions", () => {
 			}),
 		).rejects.toMatchObject({ code: "too_large" });
 		expect(chunksRead).toBeLessThan(5);
+	});
+
+	it("JD-S5: BlobStore.save() handles stream errors or destruction during pre-pipeline gc() without unhandled error", async () => {
+		const t = await makeRelay({ limits: { blobMaxBytes: 10_000, blobTotalMaxBytes: 5_000 } });
+
+		// Case 1: stream emits error while gc() is in flight
+		const stream1 = new Readable({ read() {} });
+		const gcSpy = vi.spyOn(t.relay.ctx.blobs, "gc").mockImplementationOnce(async () => {
+			stream1.destroy(new Error("upload aborted during gc"));
+			await sleep(10);
+			return 0;
+		});
+		await expect(
+			t.relay.ctx.blobs.save(stream1, {
+				name: "abort-during-gc.bin",
+				mime: "application/octet-stream",
+				uploadedBy: "dev-1",
+			}),
+		).rejects.toThrow("upload aborted during gc");
+		expect(gcSpy).toHaveBeenCalledTimes(1);
+		expect(stream1.listenerCount("error")).toBe(0);
+
+		// Case 2: stream.destroy(err) called right as gc() resolves (same-tick pending error emission)
+		const stream2 = new Readable({ read() {} });
+		gcSpy.mockImplementationOnce(async () => {
+			stream2.destroy(new Error("same-tick destroy during gc"));
+			return 0;
+		});
+		await expect(
+			t.relay.ctx.blobs.save(stream2, {
+				name: "same-tick-abort.bin",
+				mime: "application/octet-stream",
+				uploadedBy: "dev-1",
+			}),
+		).rejects.toThrow("same-tick destroy during gc");
+		await sleep(10);
+		expect(stream2.listenerCount("error")).toBe(0);
+
+		// Case 3: stream.destroy() without error during gc() rejects cleanly
+		const stream3 = new Readable({ read() {} });
+		gcSpy.mockImplementationOnce(async () => {
+			stream3.destroy();
+			return 0;
+		});
+		await expect(
+			t.relay.ctx.blobs.save(stream3, {
+				name: "destroyed-during-gc.bin",
+				mime: "application/octet-stream",
+				uploadedBy: "dev-1",
+			}),
+		).rejects.toMatchObject({ code: "ERR_STREAM_PREMATURE_CLOSE" });
+		expect(stream3.listenerCount("error")).toBe(0);
 	});
 
 	it("W-10 & W-11: APNs retries transport errors without listener stacking; FCM preserves status & retries quota-exceeded", async () => {

@@ -92,13 +92,43 @@ export class BlobStore {
 		const max = this.limits.blobMaxBytes;
 		const totalMax = this.limits.blobTotalMaxBytes ?? 1_073_741_824;
 		let activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
-		if (activeBytes + this.inFlightBytes + max > totalMax) {
-			await this.gc();
-			activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
-		}
-		if (activeBytes + this.inFlightBytes > totalMax) {
-			stream.destroy();
-			throw new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`);
+		let earlyError: unknown;
+		let hasEarlyError = false;
+		const onEarlyError = (err: unknown) => {
+			if (!hasEarlyError) {
+				earlyError = err;
+				hasEarlyError = true;
+			}
+		};
+		stream.on("error", onEarlyError);
+		try {
+			if (activeBytes + this.inFlightBytes + max > totalMax) {
+				await this.gc();
+				activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+			}
+			const prePipelineError = hasEarlyError ? earlyError : stream.errored;
+			if (prePipelineError !== null && prePipelineError !== undefined) {
+				if (prePipelineError instanceof RelayError) throw prePipelineError;
+				if ((prePipelineError as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") {
+					throw new RelayError("too_large", `el archivo supera ${max} bytes`);
+				}
+				throw prePipelineError;
+			}
+			if (hasEarlyError) {
+				throw earlyError;
+			}
+			if (stream.destroyed) {
+				throw Object.assign(new Error("Premature close"), { code: "ERR_STREAM_PREMATURE_CLOSE" });
+			}
+			if (activeBytes + this.inFlightBytes > totalMax) {
+				stream.destroy();
+				throw new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`);
+			}
+		} finally {
+			if (stream.errored && !hasEarlyError) {
+				stream.once("error", () => {});
+			}
+			stream.off("error", onEarlyError);
 		}
 		const onData = (chunk: Buffer) => {
 			size += chunk.length;
