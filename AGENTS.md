@@ -11,15 +11,15 @@ Self-hostable HTTP/WebSocket relay server and push dispatcher for RemotePi (`@j3
 
 | Area | Path | Responsibility |
 |---|---|---|
-| Core domain | `src/domain/` | `agents.ts`, `agentNames.ts`, `entities.ts`, `history.ts` (tail-first pagination), `hosts.ts`, `messages.ts`, `peerResolution.ts` (mesh peer matching), `preview.ts` (localhost preview tokens), `prompts.ts` (`enc1` `sealedFor` filtering), `publisher.ts`, `summaries.ts`, and `mesh/` (`service.ts`, `topology.ts`) |
-| Embedded mode | `src/embedded.ts` | `startEmbedded()` with `profile: "single-host"` for Direct Mode (skips admin token/routes, scheduled backups, systemd watchdog, and ACME renewal) |
+| Core domain | `src/domain/` | `agents.ts` (incl. `broadcastDevicesDirectory()` for live `agent.devices.update`), `agentNames.ts`, `entities.ts` (device revocation triggers directory broadcast), `history.ts` (tail-first pagination), `hosts.ts`, `messages.ts`, `peerResolution.ts` (mesh peer matching), `preview.ts` (localhost preview tokens), `prompts.ts` (`enc1` `sealedFor` filtering), `publisher.ts`, `summaries.ts` (`AgentSummary.progress` from `rp:progress` / OSC 7501; viewer-scoped `openPrompts` via `projectPromptForViewer`), and `mesh/` (`service.ts`, `topology.ts`) |
+| Embedded mode | `src/embedded.ts` & `src/config.ts` | `startEmbedded()` with `profile: "single-host"` for Direct Mode (skips admin token/routes, scheduled backups, systemd watchdog, and ACME renewal; lowers default `limits.directPingMs` to `45_000` ms via `SINGLE_HOST_DEFAULT_DIRECT_PING_MS` to survive ~100s tunnel idle WS timeouts while keeping `300_000` ms in `full`/VPS mode) |
 | HTTP API | `src/http/` | Fastify server (`server.ts`) and routes: `pair.ts`, `devices.ts` (devices & machines), `agents.ts`, `agentTransport.ts` (long-poll), `mesh.ts`, `preview.ts` (`/preview/:token`, `/preview/:token/*`, SPA cookie fallback), `admin.ts`, `health.ts` |
 | WebSockets | `src/ws/` | Real-time hubs for `/ws/app` (`foreground` & `direct`), `/ws/agent`, and `/ws/host`, plus HTTP long-poll fallback (`longpoll.ts`) |
 | Push dispatcher | `src/push/` | Direct WS outbox (`dispatcher.ts`), FCM HTTP v1 (`fcm.ts`), APNs HTTP/2 (`apns.ts`), AES-256-GCM transport encryption (`crypto.ts`), per-device `enc1` sealed push bodies, and notification prefs (`prefs.ts`) |
 | Blobs | `src/blobs/` | Disk store & GC (`store.ts`) and routes (`routes.ts`): device/machine uploads, `agent_media` machine-scoped raster image uploads (`X-Rp-Blob-Scope: agent_media` + `X-Rp-Agent-Id`), and per-device `blob_device_grants` |
 | Persistence | `src/db/` & `migrations/` | SQLite runner (`src/db/index.ts`, `src/db/migrate.ts`, `src/db/repos/`) and 10 append-only SQL migrations (`0001_init.sql`..`0010_pubkeys.sql`) |
 | Ops & CLI | `src/backup/`, `src/tls/`, `src/cli/` | SQLite `VACUUM INTO` backup/restore, integrated TLS/ACME, and CLI (`init`, `serve`, `pair [--json]`, `qr`, `machines`, `devices`, `push test`, `backup`, `restore`, `migrate`, `doctor`, `version`) |
-| Protocol | `packages/protocol/` | Canonical TypeBox schemas (`@j3pf/rp-protocol`), `src/e2e.ts` (Protocol v2 `enc1` ECDH P-256 / HKDF-SHA256 / AES-256-GCM), and contract fixtures (`fixtures/`) |
+| Protocol | `packages/protocol/` | Canonical TypeBox schemas (`@j3pf/rp-protocol`: `AgentSummary.progress`, `AgentDevicesUpdate`, `Question` `SealedText` fields), `src/e2e.ts` (Protocol v2 `enc1` ECDH P-256 / HKDF-SHA256 / AES-256-GCM + `carriesSealedText`), and contract fixtures (`fixtures/`) |
 
 ### SQLite Migrations (`migrations/`)
 
@@ -61,7 +61,7 @@ npm run dev         # Start local relay via tsx
 
 1. **Protocol Adherence**:
    - All inbound HTTP and WebSocket payloads must be validated with TypeBox schemas before entering domain repositories.
-   - Any wire-shape change must remain additive on `v: 1` (`WIRE_VERSION`) and ship with updated fixtures in `packages/protocol/fixtures/`.
+   - Any wire-shape change must remain additive on `v: 1` (`WIRE_VERSION`) and ship with updated fixtures in `packages/protocol/fixtures/` (e.g., `down__agent.devices.update__basic.valid.json`, `appDown__agents.update__progress*.json`).
 2. **Host & Agent Control RPC Routing**:
    - App-to-host RPCs (`host.list_dirs` [returning optional Gentle Desktop `workspaces`], `host.herdr_layout`, `host.spawn` [with optional `worktree` spec], `host.kill`, `host.git_diff`, `host.git_discard`, `host.file_export`, `host.files.list`, `host.file.read`, `host.term.snapshot`, `host.term.input`, `host.worktree.remove`, `host.memory.query`) must route strictly between the requesting authenticated mobile session and the paired host machine. Never broadcast host actions to unmatched sessions.
    - App-to-agent control RPC (`agent.control` → `agent.control.result` in `src/domain/messages.ts`) supports `get_state`, `set_permission_mode`, `set_review_mode`, `cancel_subagent`, `apply_profile`, `clear_profile`, `list_sessions`, and `switch_session`; it rejects `direct`-mode sockets and revoked machines, isolates pending `reqId`s per `agentId`, and cleans up waiters on disconnect/dispose.
@@ -73,8 +73,10 @@ npm run dev         # Start local relay via tsx
    - Never commit `.env` files, APNs `.p8` / FCM service-account credentials, or local database files (`relay.db*`).
 4. **Resilience, Privacy & Push**:
    - Push dispatch fans out across Direct WebSocket outbox (`push_outbox`), FCM HTTP v1 (`src/push/fcm.ts`), and APNs HTTP/2 (`src/push/apns.ts`) with per-device AES-256-GCM transport encryption (`crypto.ts`).
-   - When `enc1` sealed content is present, `prompt.opened` delivers sealed text only to `enc1` connections of the declared `sealedFor` device, and push delivery forwards each device's pre-sealed body (`prompt.open.push[]`) or falls back to an opaque no-content shape.
-   - Redaction (`redacted === 1`) always takes precedence over sealed content on summaries, prompts, push channels, preview tunnels, and `agent_media` uploads.
+   - Live E2E device directory: `AgentService.broadcastDevicesDirectory()` emits `agent.devices.update` (`AgentDevicesUpdate`) to all connected agents whenever `PairingService.pairDevice` pairs a device with a `pubkey` or `EntityService.revokeDevice` revokes a device, keeping E2E keys fresh without reconnecting sessions.
+   - Sealed prompt scoping & detection: `Question.question` and `Question.header` accept `SealedText` (matching `Option.label`), and `carriesSealedText()` checks `title`, `message`, `options[].label`, and `questions[].{question,header,options[].label}`. Both live `prompt.opened` and `app.welcome` (`summaries.openPrompts({ deviceId, enc1 })` via `projectPromptForViewer()`) strip `push[]` and deliver sealed text only to `enc1` connections of the declared `sealedFor` device (redacting sealed prompts via `withoutSealedContent()` for other/non-`enc1` viewers). Push delivery forwards each device's pre-sealed body (`prompt.open.push[]`) or falls back to an opaque no-content shape.
+   - Direct keepalive profile defaults: `parseConfig()` (`src/config.ts`) defaults `limits.directPingMs` to `SINGLE_HOST_DEFAULT_DIRECT_PING_MS` (`45_000` ms) under `profile: "single-host"` to avoid idle WebSocket drops behind tunnels (~100s on Cloudflare), while preserving explicit `limits.directPingMs` / `RP_DIRECT_PING_MS` overrides and keeping `300_000` ms in `full`/VPS mode.
+   - Redaction (`redacted === 1`) always takes precedence over sealed content on summaries, prompts, push channels, preview tunnels, and `agent_media` uploads. `AgentSummary.progress` (`0..100` integer parsed from `agent.statuses["rp:progress"]` / OSC 7501, no SQLite migration needed) is safe to expose while online even when redacted.
    - Notifications deduplicate/collapse via `promptId` (and per-ref collapse keys/IDs).
 
 ## Verification Before Turn End
