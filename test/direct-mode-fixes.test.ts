@@ -1,7 +1,7 @@
 import { carriesSealedText, validateMessage } from "@j3pf/rp-protocol";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseConfig, SINGLE_HOST_DEFAULT_DIRECT_PING_MS } from "../src/config.js";
-import { cleanup, connectAgent, pairMachine, startRelay, type TestRelay } from "./helpers.js";
+import { cleanup, connectAgent, connectApp, pairDevice, pairMachine, startRelay, type TestRelay } from "./helpers.js";
 
 const FAKE_PUBKEY =
 	"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
@@ -115,6 +115,58 @@ describe("Direct Mode P0 fixes (Rp-relay)", () => {
 			expect(t.relay.ctx.entities.revokeDevice(paired.deviceId)).toBe(true);
 			const revokedUpdate = await agent.client.next((env) => env.t === "agent.devices.update");
 			expect(revokedUpdate.d).toEqual({ devices: [] });
+		});
+
+		it("projects sealed openPrompts per viewer in app.welcome, stripping push[] and redacting for non-recipients", async () => {
+			const machine = await pairMachine(t);
+			const deviceA = await pairDevice(t, "Phone A");
+			const deviceB = await pairDevice(t, "Phone B");
+			const agent = await connectAgent(t, machine);
+
+			const box = {
+				s: 1 as const,
+				k: "0123456789abcdef012345",
+				n: "AAAAAAAAAAAAAAAA",
+				c: "BBBBBBBBBBBBBBBBBBBBBB",
+			};
+			agent.client.send("prompt.open", {
+				promptId: "01JA0000000000000000000P99",
+				kind: "confirm",
+				category: "permission",
+				title: box,
+				message: box,
+				options: [{ id: "yes", label: box }],
+				sealedFor: deviceA.deviceId,
+				push: [{ deviceId: deviceA.deviceId, body: box }],
+			});
+			// Wait deterministically until the relay has persisted the prompt.
+			for (let i = 0; i < 50 && !t.relay.ctx.repos.prompts.get("01JA0000000000000000000P99"); i++) {
+				await new Promise((r) => setTimeout(r, 10));
+			}
+			expect(t.relay.ctx.repos.prompts.get("01JA0000000000000000000P99")).toBeTruthy();
+
+			// Recipient device with enc1 receives sealed content (and push[] stripped).
+			const appA = await connectApp(t, deviceA, "foreground", ["enc1"]);
+			const openA = (appA.welcome.d as { openPrompts: Record<string, unknown>[] }).openPrompts;
+			expect(openA).toHaveLength(1);
+			expect(openA[0]?.title).toEqual(box);
+			expect(openA[0]?.push).toBeUndefined();
+
+			// Another enc1 device must receive redacted content-free prompt (no unopenable ciphertext).
+			const appB = await connectApp(t, deviceB, "foreground", ["enc1"]);
+			const openB = (appB.welcome.d as { openPrompts: Record<string, unknown>[] }).openPrompts;
+			expect(openB).toHaveLength(1);
+			expect(openB[0]?.redacted).toBe(true);
+			expect(typeof openB[0]?.title).toBe("string");
+			expect(openB[0]?.options).toEqual([]);
+			expect(openB[0]?.push).toBeUndefined();
+
+			// Same recipient device without enc1 cap must also receive redacted prompt.
+			const appAPlain = await connectApp(t, deviceA);
+			const openAPlain = (appAPlain.welcome.d as { openPrompts: Record<string, unknown>[] }).openPrompts;
+			expect(openAPlain).toHaveLength(1);
+			expect(openAPlain[0]?.redacted).toBe(true);
+			expect(typeof openAPlain[0]?.title).toBe("string");
 		});
 	});
 });

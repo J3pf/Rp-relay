@@ -10,6 +10,7 @@ import type { Ctx } from "../context.js";
 import type { PromptRow } from "../db/repos/index.js";
 import { MINUTE } from "../util/time.js";
 import type { AppConn } from "../ws/conn.js";
+import { withoutSealedContent } from "./summaries.js";
 
 export type AnswerOutcome = { ok: true; queued: boolean } | { ok: false; reason: "already_resolved" | "not_found" };
 
@@ -232,9 +233,4 @@ export class PromptService {
 			if (prev) this.afterClose(prev, "local", null, null);
 		}
 	}
-}
-
-/** Variante sin contenido para quien no puede abrir el contenido sellado (PROTOCOLO-V2 §11). */
-function withoutSealedContent(p: Record<string, unknown>): Record<string, unknown> {
-	return { ...p, title: p.agentLabel ?? "", message: null, options: [], questions: null, redacted: true };
 }

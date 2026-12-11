@@ -8,7 +8,7 @@ import type {
 	Prompt,
 	PromptOpen,
 } from "@j3pf/rp-protocol";
-import { CAP_ENC } from "@j3pf/rp-protocol";
+import { CAP_ENC, carriesSealedText } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
 import type { AgentRow, MachineRow, PromptRow } from "../db/repos/index.js";
 import { agentDisplayName, basename, disambiguateAgentNames } from "./agentNames.js";
@@ -282,7 +282,27 @@ export class Summaries {
 		return rows.map((p) => this.prompt(p, batch));
 	}
 
-	openPrompts(): Prompt[] {
-		return this.prompts(this.c().repos.prompts.list(["open", "answered"]));
+	openPrompts(viewer?: { deviceId: string; enc1: boolean }): Prompt[] {
+		const list = this.prompts(this.c().repos.prompts.list(["open", "answered"]));
+		if (!viewer) return list;
+		return list.map((p) => projectPromptForViewer(p, viewer));
 	}
+}
+
+/** Variante sin contenido para quien no puede abrir el contenido sellado (PROTOCOLO-V2 §11). */
+export function withoutSealedContent(p: Record<string, unknown>): Record<string, unknown> {
+	return { ...p, title: p.agentLabel ?? "", message: null, options: [], questions: null, redacted: true };
+}
+
+/** Proyecta un prompt abierto para un dispositivo concreto: siempre quita `push[]` y redacta sellados ajenos. */
+export function projectPromptForViewer(prompt: Prompt, viewer: { deviceId: string; enc1: boolean }): Prompt {
+	const copy = { ...(prompt as unknown as Record<string, unknown>) };
+	delete copy.push;
+	const carried = carriesSealedText(copy as Parameters<typeof carriesSealedText>[0]);
+	if (!carried) return copy as unknown as Prompt;
+	const sealedFor = typeof copy.sealedFor === "string" ? copy.sealedFor : null;
+	if (sealedFor && viewer.enc1 && viewer.deviceId === sealedFor) {
+		return copy as unknown as Prompt;
+	}
+	return withoutSealedContent(copy) as unknown as Prompt;
 }

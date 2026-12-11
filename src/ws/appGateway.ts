@@ -140,7 +140,7 @@ export class AppSession {
 				this.reply(env, "app.welcome", {
 					machines: summaries.allMachines(),
 					agents: summaries.allAgents(),
-					openPrompts: summaries.openPrompts(),
+					openPrompts: summaries.openPrompts({ deviceId: this.device.id, enc1: this.conn.enc1 }),
 					relayId: repos.meta.relayId(),
 					relayName: config.relayName,
 					serverTime: Date.now(),
