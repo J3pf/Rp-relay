@@ -7,6 +7,23 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-11
+
+### Corregido
+- **Proyección E2E y redacción de prompts**:
+  - `GET /v1/prompts` aplica `projectPromptForViewer` y excluye prompts de máquinas revocadas, igualando el comportamiento de `app.welcome.openPrompts`.
+  - `agent.redacted === 1` prevalece consistentemente sobre contenido de prompts y `withoutSealedContent()` limpia `tool`, `placeholder`, `sealedFor` y `push`.
+  - `prompt.resolved` restringe la difusión de respuestas selladas únicamente al dispositivo destinatario.
+  - `fitBody()` preserva las claves obligatorias del contrato, `options[].id` y envelopes `Sealed` al recortar payloads grandes.
+- **Resiliencia de ciclo de vida y transporte**:
+  - Fencing asíncrono en `Relay.stop()` y arranque parcial limpio ante fallos en inicialización.
+  - Limpieza determinista de `tunnelStreams` en `HostService` y validación de `send() === false` en `PromptService.answer()`.
+  - Endurecimiento en rutas de preview, `/healthz`, APNs/FCM, WebSocket, Agent Mesh y guardado contra errores del stream de subida durante el GC previo al pipeline de blobs.
+- **Documentación y despliegue**: sincronización de contratos y `deploy/install.sh` (incluyendo 14 pruebas de regresión en `test/hardening-v012.test.ts`).
+
+### Compatibilidad
+- **Aditivo sobre 0.12.0**: sin cambios de esquema SQLite ni rupturas de contrato (`WIRE_VERSION = 1`).
+
 ## [0.12.0] - 2026-12-10
 
 ### Añadido

@@ -2,7 +2,7 @@
 
 Relay autoalojable (standalone o embebido en modo directo `single-host`) que conecta tus agentes Pi y sesiones externas (`rp-host`) con la app móvil RP (**Android e iOS**): lista de agentes en vivo, chat con historial paginado, cifrado de extremo a extremo (`enc1`), control remoto de archivos/terminal/worktrees, túnel de preview local, cuotas, push cifrado multicanal y **Agent Mesh**.
 
-> Estado: **v0.12.0** (Fastify + `ws` + SQLite; Node.js ≥ 22).  
+> Estado: **v0.12.1** (Fastify + `ws` + SQLite; Node.js ≥ 22).  
 > Integrado de extremo a extremo con [`Rp-plugin`](https://github.com/J3pf/Rp-plugin) (extensión Pi + daemon `rp-host`) y [`Rp-app`](https://github.com/J3pf/Rp-app) (app móvil Android e iOS).  
 > Distribución: tarballs en **GitHub Releases** e imágenes en **`ghcr.io/j3pf/rp-relay`** (no se publica en npm).
 
@@ -70,11 +70,11 @@ Para producción (Ubuntu Server 22.04 / 24.04), se puede usar el instalador auto
 sudo ./deploy/install.sh --public-url https://relay.midominio.com --caddy --name "Mi Relay"
 
 # Opción 2: Instalación o actualización directa desde GitHub Releases
-sudo npm i -g https://github.com/J3pf/Rp-relay/releases/download/v0.12.0/j3pf-rp-relay-0.12.0.tgz
+sudo npm i -g https://github.com/J3pf/Rp-relay/releases/download/v0.12.1/j3pf-rp-relay-0.12.1.tgz
 sudo systemctl restart rp-relay
 
 # Opción 3: Contenedor (GHCR)
-docker pull ghcr.io/j3pf/rp-relay:0.12.0
+docker pull ghcr.io/j3pf/rp-relay:0.12.1
 ```
 
 ### Rutas estándar del sistema

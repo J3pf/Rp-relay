@@ -1,6 +1,6 @@
 {
   "name": "@j3pf/rp-protocol",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "description": "Esquemas TypeBox del protocolo RP v2, retrocompatible con v1 (Plugin ⇄ Relay ⇄ App), y fixtures de contrato",
   "type": "module",
   "main": "dist/index.js",
