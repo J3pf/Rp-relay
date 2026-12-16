@@ -7,6 +7,19 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-16
+
+### Añadido
+- **Negociación en vivo de capacidades E2E (`enc1`)**: `AgentHello` acepta `caps` opcional, `AgentSummary` expone `caps` vivas de la conexión activa y `MachineSummary` evita anunciar `caps: ["enc1"]` cuando todos los agentes conectados declaran explícitamente `caps: []`, preservando el fallback legado cuando `caps` se omite.
+- **Proyección multi-dispositivo `sealedViews` en `prompt.open`**: `projectPromptForViewer()` y `PromptService.onPluginOpen()` eliminan siempre `sealedViews[]` y `push[]` antes de entregar a clientes y proyectan a cada dispositivo `enc1` su propia vista sellada (`sealedFor`), redactando a terceros.
+- **Código de error `e2e_unseal_failed` en `user.message.ack`**: añadido al esquema y fixtures del protocolo para reportar rechazos de descifrado de forma visible en la app.
+
+### Seguridad
+- **Autorización por destinatario en `PromptService.answer()`**: rechaza respuestas WS (`unauthorized`/`forbidden`) y HTTP (`403`) de dispositivos no incluidos en `sealedViews`/`sealedFor` antes de mutar SQLite o reenviar al agente, evitando cierres cruzados de prompts abiertos.
+
+### Compatibilidad
+- **Aditivo sobre 0.12.1**: sin migraciones SQLite ni rupturas de contrato (`WIRE_VERSION = 1`).
+
 ## [0.12.1] - 2026-12-11
 
 ### Corregido
