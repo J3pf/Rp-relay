@@ -272,6 +272,15 @@ export class AppSession {
 						"prompt.answer.result",
 						r.queued ? { ok: true, reason: "agent_offline_queued" } : { ok: true },
 					);
+				else if (r.reason === "forbidden")
+					this.conn.send(
+						errorEnvelope(
+							ErrorCode.Unauthorized,
+							"dispositivo no autorizado para responder este prompt",
+							env.id,
+							"forbidden",
+						),
+					);
 				else this.reply(env, "prompt.answer.result", { ok: false, reason: r.reason });
 				return;
 			}

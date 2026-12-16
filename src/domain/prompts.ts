@@ -14,7 +14,9 @@ import { MINUTE } from "../util/time.js";
 import type { AppConn } from "../ws/conn.js";
 import { projectPromptForViewer, withoutSealedContent } from "./summaries.js";
 
-export type AnswerOutcome = { ok: true; queued: boolean } | { ok: false; reason: "already_resolved" | "not_found" };
+export type AnswerOutcome =
+	| { ok: true; queued: boolean }
+	| { ok: false; reason: "already_resolved" | "not_found" | "forbidden" };
 
 type ResolvedBy = PromptResolved["by"];
 
@@ -85,6 +87,24 @@ export class PromptService {
 		if (agentRow) publisher.machine(agentRow.machine_id);
 	}
 
+	/** Comprueba si el dispositivo tiene permiso para responder un prompt sellado (`sealedViews` / `sealedFor`). */
+	private isAuthorizedToAnswer(row: PromptRow, deviceId: string): boolean {
+		let payload: Partial<PromptOpen> | null = null;
+		try {
+			payload = JSON.parse(row.payload) as Partial<PromptOpen>;
+		} catch {
+			return true;
+		}
+		if (!payload || typeof payload !== "object") return true;
+		if (Array.isArray(payload.sealedViews) && payload.sealedViews.length > 0) {
+			return payload.sealedViews.some((v) => Boolean(v && v.deviceId === deviceId));
+		}
+		if (typeof payload.sealedFor === "string" && payload.sealedFor.length > 0) {
+			return payload.sealedFor === deviceId;
+		}
+		return true;
+	}
+
 	/** Respuesta de una app (WS o HTTP). Atómica: sólo la primera gana. */
 	answer(
 		promptId: string,
@@ -95,6 +115,13 @@ export class PromptService {
 		const { repos, hub } = this.c();
 		const row = repos.prompts.get(promptId);
 		if (!row) return { ok: false, reason: "not_found" };
+		if (!this.isAuthorizedToAnswer(row, deviceId)) {
+			this.c().log.warn(
+				{ promptId, agentId: row.agent_id, deviceId },
+				"prompt.answer rechazado: dispositivo no autorizado para prompt sellado",
+			);
+			return { ok: false, reason: "forbidden" };
+		}
 		if (!repos.prompts.answer(promptId, answer, deviceId, Date.now())) return { ok: false, reason: "already_resolved" };
 		this.c().log.info(
 			{ promptId, agentId: row.agent_id, deviceId, agentOnline: hub.agents.has(row.agent_id) },

@@ -258,4 +258,123 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 		agent.client.close();
 		app.client.close();
 	});
+
+	it("rechaza prompt.answer de dispositivo no autorizado en prompt con sealedViews sin cerrarlo ni reenviarlo", async () => {
+		const devA = await pairDevice(t, "Móvil A auth");
+		const devB = await pairDevice(t, "Móvil B auth");
+		const devC = await pairDevice(t, "Móvil C tercero");
+		const machine = await pairMachine(t, "pc-auth-views");
+		const agent = await connectAgent(t, machine, "auth-views", { caps: ["enc1"] });
+		const appA = await connectApp(t, devA, "foreground", ["enc1"]);
+		const appB = await connectApp(t, devB, "foreground", ["enc1"]);
+		const appC = await connectApp(t, devC, "foreground", ["enc1"]);
+
+		const promptId = newMessageId();
+		agent.client.send("prompt.open", {
+			...promptBody(agent.agentId),
+			promptId,
+			kind: "select",
+			category: "permission",
+			title: "auth-views",
+			message: null,
+			options: [],
+			allowFreeText: false,
+			sealedViews: [
+				{ deviceId: devA.deviceId, title: sealed("title-a"), options: [{ id: "0", label: sealed("opt-a") }] },
+				{ deviceId: devB.deviceId, title: sealed("title-b"), options: [{ id: "0", label: sealed("opt-b") }] },
+			],
+		});
+
+		await appA.client.next("prompt.opened");
+		await appB.client.next("prompt.opened");
+		await appC.client.next("prompt.opened");
+
+		// Unauthorized third device attempts WS prompt.answer -> rejected with unauthorized/forbidden
+		const wsReqId = appC.client.send("prompt.answer", { promptId, answer: { optionIds: ["0"] } });
+		const wsErr = await appC.client.next((e) => e.t === "error" && e.re === wsReqId);
+		expect(wsErr.d).toMatchObject({ code: "unauthorized", reason: "forbidden" });
+
+		// Unauthorized third device attempts HTTP POST /v1/prompts/:id/answer -> rejected with HTTP 403
+		const httpRes = await api(t, "POST", `/v1/prompts/${promptId}/answer`, devC.deviceToken, {
+			answer: { optionIds: ["0"] },
+		});
+		expect(httpRes.status).toBe(403);
+		expect(httpRes.json).toMatchObject({ ok: false, reason: "forbidden" });
+
+		// Agent did NOT receive prompt.answer from devC, and no prompt.resolved was broadcast
+		expect(agent.client.msgs.filter((m) => m.t === "prompt.answer")).toHaveLength(0);
+		expect(appA.client.msgs.filter((m) => m.t === "prompt.resolved")).toHaveLength(0);
+		expect(appB.client.msgs.filter((m) => m.t === "prompt.resolved")).toHaveLength(0);
+		expect(t.relay.ctx.repos.prompts.get(promptId)?.state).toBe("open");
+
+		// Authorized devA can still answer and resolve the prompt normally
+		const okReqId = appA.client.send("prompt.answer", { promptId, answer: { optionIds: ["0"] } });
+		const okRes = await appA.client.next((e) => e.t === "prompt.answer.result" && e.re === okReqId);
+		expect(okRes.d).toMatchObject({ ok: true });
+
+		const forwarded = await agent.client.next("prompt.answer");
+		expect(forwarded.d).toMatchObject({ promptId, deviceId: devA.deviceId, answer: { optionIds: ["0"] } });
+
+		agent.client.send("prompt.ack", { promptId, accepted: true });
+		const resolvedA = await appA.client.next("prompt.resolved");
+		expect(resolvedA.d).toMatchObject({ promptId, by: "remote", byDeviceId: devA.deviceId });
+		expect(t.relay.ctx.repos.prompts.get(promptId)?.state).toBe("resolved");
+
+		agent.client.close();
+		appA.client.close();
+		appB.client.close();
+		appC.client.close();
+	});
+
+	it("rechaza prompt.answer de dispositivo no autorizado en prompt con sealedFor sin cerrarlo ni reenviarlo", async () => {
+		const devA = await pairDevice(t, "Móvil A sealedFor");
+		const devC = await pairDevice(t, "Móvil C sealedFor");
+		const machine = await pairMachine(t, "pc-auth-for");
+		const agent = await connectAgent(t, machine, "auth-for", { caps: ["enc1"] });
+		const appA = await connectApp(t, devA, "foreground", ["enc1"]);
+		const appC = await connectApp(t, devC, "foreground", ["enc1"]);
+
+		const promptId = newMessageId();
+		agent.client.send("prompt.open", {
+			...promptBody(agent.agentId),
+			promptId,
+			kind: "confirm",
+			category: "permission",
+			sealedFor: devA.deviceId,
+			title: sealed("single-title"),
+		});
+
+		await appA.client.next("prompt.opened");
+		await appC.client.next("prompt.opened");
+
+		// Unauthorized devC rejected over WS and HTTP
+		const wsReqId = appC.client.send("prompt.answer", { promptId, answer: { confirmed: true } });
+		const wsErr = await appC.client.next((e) => e.t === "error" && e.re === wsReqId);
+		expect(wsErr.d).toMatchObject({ code: "unauthorized", reason: "forbidden" });
+
+		const httpRes = await api(t, "POST", `/v1/prompts/${promptId}/answer`, devC.deviceToken, {
+			answer: { confirmed: true },
+		});
+		expect(httpRes.status).toBe(403);
+		expect(httpRes.json).toMatchObject({ ok: false, reason: "forbidden" });
+
+		expect(agent.client.msgs.filter((m) => m.t === "prompt.answer")).toHaveLength(0);
+		expect(appA.client.msgs.filter((m) => m.t === "prompt.resolved")).toHaveLength(0);
+		expect(t.relay.ctx.repos.prompts.get(promptId)?.state).toBe("open");
+
+		// Authorized devA resolves normally
+		const okReqId = appA.client.send("prompt.answer", { promptId, answer: { confirmed: true } });
+		const okRes = await appA.client.next((e) => e.t === "prompt.answer.result" && e.re === okReqId);
+		expect(okRes.d).toMatchObject({ ok: true });
+		const forwarded = await agent.client.next("prompt.answer");
+		expect(forwarded.d).toMatchObject({ promptId, deviceId: devA.deviceId, answer: { confirmed: true } });
+
+		agent.client.send("prompt.ack", { promptId, accepted: true });
+		const resolvedA = await appA.client.next("prompt.resolved");
+		expect(resolvedA.d).toMatchObject({ promptId, by: "remote", byDeviceId: devA.deviceId });
+
+		agent.client.close();
+		appA.client.close();
+		appC.client.close();
+	});
 });

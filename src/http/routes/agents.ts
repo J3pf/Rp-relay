@@ -64,6 +64,13 @@ export function registerAgents(app: TypeBoxFastifyInstance, c: () => Ctx, auth: 
 			const r = c().prompts.answer(req.params.id, req.body.answer, req.device!.id);
 			if (r.ok) return r.queued ? { ok: true, reason: "agent_offline_queued" } : { ok: true };
 			if (r.reason === "not_found") throw new RelayError("not_found", "pregunta no encontrada");
+			if (r.reason === "forbidden") {
+				return reply.code(403).send({
+					ok: false,
+					reason: "forbidden",
+					error: { code: "unauthorized", message: "dispositivo no autorizado para responder este prompt" },
+				});
+			}
 			return reply.code(409).send({
 				ok: false,
 				reason: "already_resolved",
