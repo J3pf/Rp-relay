@@ -111,8 +111,9 @@ export class Summaries {
 		const hostOnline = hub.hosts.has(m.id);
 		const liveAgents = hub.agentsOfMachine(m.id);
 		const agentOnline = liveAgents.length > 0;
-		const machineEnc1 =
-			Boolean(m.pubkey) && (liveAgents.length === 0 || liveAgents.some((a) => (a.caps ?? []).includes(CAP_ENC)));
+		const hasExplicitLiveClearOnly =
+			liveAgents.length > 0 && liveAgents.every((a) => a.caps !== undefined && !a.caps.includes(CAP_ENC));
+		const machineEnc1 = Boolean(m.pubkey) && !hasExplicitLiveClearOnly;
 		const quotas = m.quotas ? parse<MachineQuota[]>(m.quotas) : null;
 		return {
 			machineId: m.id,
@@ -165,7 +166,7 @@ export class Summaries {
 			redacted: a.redacted === 1,
 			spawnedByHost: a.spawn_id !== null,
 			kind: a.kind,
-			...(online ? { caps: liveConn.caps ?? [] } : {}),
+			...(online && liveConn.caps !== undefined ? { caps: liveConn.caps } : {}),
 			...(a.status === "working" && a.status_detail && a.redacted !== 1 ? { activeTask: a.status_detail } : {}),
 			...(ctxUsage ?? {}),
 			...(devPorts.length > 0 ? { devPorts } : {}),

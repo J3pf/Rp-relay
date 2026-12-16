@@ -222,6 +222,20 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 
 		encAgent.client.close();
 		app2.client.close();
+
+		// Legacy agent omitting caps on a keyed machine keeps MachineSummary.caps = ["enc1"] and omits AgentSummary.caps
+		const legacyAgent = await connectAgent(t, machine, "legacy-omit");
+		const app3 = await connectApp(t, dev, "foreground", ["enc1"]);
+		const w3 = app3.welcome.d as {
+			machines: Array<{ machineId: string; caps?: string[] }>;
+			agents: Array<{ agentId: string; caps?: string[] }>;
+		};
+		const m3 = w3.machines.find((m) => m.machineId === machine.machineId);
+		const a3 = w3.agents.find((a) => a.agentId === legacyAgent.agentId);
+		expect(m3?.caps).toEqual(["enc1"]);
+		expect(a3?.caps).toBeUndefined();
+		legacyAgent.client.close();
+		app3.client.close();
 	});
 
 	it("reenvía user.message.ack con error e2e_unseal_failed hacia la app", async () => {
