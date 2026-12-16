@@ -1,0 +1,45 @@
+{
+  "v": 1,
+  "t": "prompt.open",
+  "ts": 1760342400000,
+  "id": "01JA0000000000000000000M09",
+  "d": {
+    "promptId": "01JA0000000000000000000P09",
+    "agentId": "01JA0000000000000000000001:sess-1",
+    "kind": "confirm",
+    "category": "permission",
+    "title": "sess-1",
+    "message": null,
+    "options": [],
+    "allowFreeText": false,
+    "sealedViews": [
+      {
+        "deviceId": "01JA0000000000000000000D01",
+        "title": {
+          "s": 1,
+          "k": "AbCdEfGhIjKlMnOpQrStUv",
+          "n": "0123456789-_abcd",
+          "c": "ciphertext-title-dev1-0123456789"
+        },
+        "message": {
+          "s": 1,
+          "k": "AbCdEfGhIjKlMnOpQrStUv",
+          "n": "0123456789-_abce",
+          "c": "ciphertext-msg-dev1-0123456789"
+        },
+        "options": [
+          {
+            "id": "0",
+            "label": {
+              "s": 1,
+              "k": "AbCdEfGhIjKlMnOpQrStUv",
+              "n": "0123456789-_abcf",
+              "c": "ciphertext-opt-dev1-0123456789"
+            }
+          }
+        ],
+        "allowFreeText": false
+      }
+    ]
+  }
+}

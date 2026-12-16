@@ -1,9 +1,11 @@
-import { newMessageId } from "@j3pf/rp-protocol";
+import { generateIdentity, newMessageId } from "@j3pf/rp-protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
+	api,
 	cleanup,
 	connectAgent,
 	connectApp,
+	newCode,
 	pairDevice,
 	pairMachine,
 	promptBody,
@@ -109,6 +111,136 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 		app.client.send("prompt.answer", { promptId, answer: { text } });
 		const got = await agent.client.next("prompt.answer");
 		expect((got.d as { answer: { text: unknown } }).answer.text).toEqual(text);
+		agent.client.close();
+		app.client.close();
+	});
+
+	it("proyecta sealedViews por dispositivo en prompt.opened y app.welcome, redactando a terceros", async () => {
+		const devA = await pairDevice(t, "Móvil A");
+		const devB = await pairDevice(t, "Móvil B");
+		const devC = await pairDevice(t, "Móvil C sin enc1");
+		const machine = await pairMachine(t, "pc-multi");
+		const agent = await connectAgent(t, machine, "multi-sess", { caps: ["enc1"] });
+		const appA = await connectApp(t, devA, "foreground", ["enc1"]);
+		const appB = await connectApp(t, devB, "foreground", ["enc1"]);
+		const appC = await connectApp(t, devC, "foreground", []);
+
+		const promptId = newMessageId();
+		const titleA = sealed("title-a");
+		const titleB = sealed("title-b");
+		const optA = sealed("opt-a");
+		const optB = sealed("opt-b");
+
+		agent.client.send("prompt.open", {
+			...promptBody(agent.agentId),
+			promptId,
+			kind: "select",
+			category: "permission",
+			title: "multi-sess",
+			message: null,
+			options: [],
+			allowFreeText: false,
+			sealedViews: [
+				{ deviceId: devA.deviceId, title: titleA, options: [{ id: "0", label: optA }], allowFreeText: false },
+				{ deviceId: devB.deviceId, title: titleB, options: [{ id: "0", label: optB }], allowFreeText: true },
+			],
+		});
+
+		const gotA = (await appA.client.next("prompt.opened")).d as Record<string, unknown>;
+		const gotB = (await appB.client.next("prompt.opened")).d as Record<string, unknown>;
+		const gotC = (await appC.client.next("prompt.opened")).d as Record<string, unknown>;
+
+		expect(gotA.sealedFor).toBe(devA.deviceId);
+		expect(gotA.title).toEqual(titleA);
+		expect(gotA.sealedViews).toBeUndefined();
+		expect(gotA.push).toBeUndefined();
+
+		expect(gotB.sealedFor).toBe(devB.deviceId);
+		expect(gotB.title).toEqual(titleB);
+		expect(gotB.allowFreeText).toBe(true);
+		expect(gotB.sealedViews).toBeUndefined();
+
+		expect(gotC.redacted).toBe(true);
+		expect(gotC.sealedFor).toBeUndefined();
+		expect(gotC.sealedViews).toBeUndefined();
+		expect(gotC.options).toEqual([]);
+
+		// Reconnecting device A gets its projected view inside app.welcome.openPrompts
+		appA.client.close();
+		const appA2 = await connectApp(t, devA, "foreground", ["enc1"]);
+		const welcomePrompts = (
+			(appA2.welcome.d as { openPrompts?: Array<Record<string, unknown>> }).openPrompts ?? []
+		).filter((p) => p.promptId === promptId);
+		expect(welcomePrompts).toHaveLength(1);
+		expect(welcomePrompts[0]?.sealedFor).toBe(devA.deviceId);
+		expect(welcomePrompts[0]?.title).toEqual(titleA);
+		expect(welcomePrompts[0]?.sealedViews).toBeUndefined();
+
+		agent.client.close();
+		appA2.client.close();
+		appB.client.close();
+		appC.client.close();
+	});
+
+	it("expone caps vivas del agente y no anuncia enc1 en máquina si el agente conectado viene en claro", async () => {
+		const id = await generateIdentity();
+		const paired = await api(t, "POST", "/v1/pair/machine", null, {
+			code: newCode(t, "machine"),
+			hostname: "pc-clear-live",
+			pubkey: id.pubkey,
+		});
+		expect(paired.status).toBe(200);
+		const machine = { machineId: paired.json.machineId as string, machineToken: paired.json.machineToken as string };
+		const dev = await pairDevice(t, "Móvil caps");
+
+		// Agent connects without enc1 (e.g. Rp-plugin v0.9.1+ with e2e: false)
+		const clearAgent = await connectAgent(t, machine, "clear-live", { caps: [] });
+		const app1 = await connectApp(t, dev, "foreground", ["enc1"]);
+		const w1 = app1.welcome.d as {
+			machines: Array<{ machineId: string; pubkey?: string; caps?: string[] }>;
+			agents: Array<{ agentId: string; caps?: string[] }>;
+		};
+		const m1 = w1.machines.find((m) => m.machineId === machine.machineId);
+		const a1 = w1.agents.find((a) => a.agentId === clearAgent.agentId);
+		expect(m1?.pubkey).toBe(id.pubkey);
+		expect(m1?.caps).toBeUndefined();
+		expect(a1?.caps).toEqual([]);
+		app1.client.close();
+		clearAgent.client.close();
+
+		// Agent reconnects with enc1 enabled
+		const encAgent = await connectAgent(t, machine, "clear-live", { caps: ["enc1"] });
+		const app2 = await connectApp(t, dev, "foreground", ["enc1"]);
+		const w2 = app2.welcome.d as {
+			machines: Array<{ machineId: string; caps?: string[] }>;
+			agents: Array<{ agentId: string; caps?: string[] }>;
+		};
+		const m2 = w2.machines.find((m) => m.machineId === machine.machineId);
+		const a2 = w2.agents.find((a) => a.agentId === encAgent.agentId);
+		expect(m2?.caps).toEqual(["enc1"]);
+		expect(a2?.caps).toEqual(["enc1"]);
+
+		encAgent.client.close();
+		app2.client.close();
+	});
+
+	it("reenvía user.message.ack con error e2e_unseal_failed hacia la app", async () => {
+		const { agent, app } = await setup("ack-unseal-err");
+		const clientMsgId = newMessageId();
+		app.client.send("user.message", { agentId: agent.agentId, clientMsgId, text: sealed("bad-key") });
+		await agent.client.next("user.message");
+
+		agent.client.send("user.message.ack", {
+			clientMsgId,
+			disposition: "rejected",
+			error: "e2e_unseal_failed",
+		});
+		const ack = (await app.client.next("user.message.ack")).d as Record<string, unknown>;
+		expect(ack).toEqual({
+			clientMsgId,
+			disposition: "rejected",
+			error: "e2e_unseal_failed",
+		});
 		agent.client.close();
 		app.client.close();
 	});

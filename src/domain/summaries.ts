@@ -7,6 +7,7 @@ import type {
 	MachineSummary,
 	Prompt,
 	PromptOpen,
+	PromptSealedView,
 } from "@j3pf/rp-protocol";
 import { CAP_ENC, carriesSealedText } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
@@ -108,7 +109,10 @@ export class Summaries {
 		const c = cs.get(m.id) ?? { total: 0, online: 0 };
 		const open = obm.get(m.id) ?? 0;
 		const hostOnline = hub.hosts.has(m.id);
-		const agentOnline = hub.agentsOfMachine(m.id).length > 0;
+		const liveAgents = hub.agentsOfMachine(m.id);
+		const agentOnline = liveAgents.length > 0;
+		const machineEnc1 =
+			Boolean(m.pubkey) && (liveAgents.length === 0 || liveAgents.some((a) => (a.caps ?? []).includes(CAP_ENC)));
 		const quotas = m.quotas ? parse<MachineQuota[]>(m.quotas) : null;
 		return {
 			machineId: m.id,
@@ -123,7 +127,7 @@ export class Summaries {
 			relayId: repos.meta.relayId(),
 			quotas: quotas ?? undefined,
 			pubkey: m.pubkey ?? undefined,
-			caps: m.pubkey ? [CAP_ENC] : undefined,
+			caps: machineEnc1 ? [CAP_ENC] : undefined,
 		};
 	}
 
@@ -135,7 +139,8 @@ export class Summaries {
 			a.git_branch && a.git_dirty === 1 && !a.git_branch.endsWith(" *") ? `${a.git_branch} *` : a.git_branch;
 		const herdr = parse<Record<string, unknown>>(a.herdr);
 		const statuses = parse<Record<string, string>>(a.statuses);
-		const online = hub.agents.has(a.id);
+		const liveConn = hub.agents.get(a.id);
+		const online = liveConn !== undefined;
 		const ctxUsage = extractContextFromRow(statuses, herdr);
 		const devPorts = online && a.redacted !== 1 ? parseDevPortsSpec(statuses?.["rp:ports"]) : [];
 		const progress = online ? parseProgressSpec(statuses?.["rp:progress"]) : null;
@@ -160,6 +165,7 @@ export class Summaries {
 			redacted: a.redacted === 1,
 			spawnedByHost: a.spawn_id !== null,
 			kind: a.kind,
+			...(online ? { caps: liveConn.caps ?? [] } : {}),
 			...(a.status === "working" && a.status_detail && a.redacted !== 1 ? { activeTask: a.status_detail } : {}),
 			...(ctxUsage ?? {}),
 			...(devPorts.length > 0 ? { devPorts } : {}),
@@ -310,6 +316,7 @@ export function toDirectAgentSummary(s: AgentSummary): AgentSummary {
 export function withoutSealedContent<T extends Record<string, unknown>>(p: T): T {
 	const copy: Record<string, unknown> = { ...p };
 	delete copy.push;
+	delete copy.sealedViews;
 	delete copy.tool;
 	delete copy.placeholder;
 	delete copy.sealedFor;
@@ -324,15 +331,38 @@ export function withoutSealedContent<T extends Record<string, unknown>>(p: T): T
 	} as unknown as T;
 }
 
-/** Proyecta un prompt abierto para un dispositivo concreto: siempre quita `push[]` y redacta sellados ajenos. */
+/** Proyecta un prompt abierto para un dispositivo concreto: siempre quita `push[]` y `sealedViews[]`, y redacta sellados ajenos. */
 export function projectPromptForViewer(
 	prompt: Prompt,
 	viewer: { deviceId: string; enc1: boolean },
 	opts?: { redacted?: boolean },
 ): Prompt {
 	const copy: Record<string, unknown> = { ...(prompt as unknown as Record<string, unknown>) };
+	const rawViews = Array.isArray(copy.sealedViews) ? (copy.sealedViews as PromptSealedView[]) : null;
 	delete copy.push;
+	delete copy.sealedViews;
 	if (opts?.redacted || copy.redacted === true) {
+		return withoutSealedContent(copy) as unknown as Prompt;
+	}
+	if (rawViews && rawViews.length > 0) {
+		if (viewer.enc1) {
+			const match = rawViews.find((v) => v && v.deviceId === viewer.deviceId);
+			if (match) {
+				const projected: Record<string, unknown> = {
+					...copy,
+					sealedFor: viewer.deviceId,
+					title: match.title,
+				};
+				if (match.message !== undefined) projected.message = match.message;
+				else delete projected.message;
+				if (match.options !== undefined) projected.options = match.options;
+				else delete projected.options;
+				if (match.questions !== undefined) projected.questions = match.questions;
+				else delete projected.questions;
+				if (match.allowFreeText !== undefined) projected.allowFreeText = match.allowFreeText;
+				return projected as unknown as Prompt;
+			}
+		}
 		return withoutSealedContent(copy) as unknown as Prompt;
 	}
 	const carried = carriesSealedText(copy as Parameters<typeof carriesSealedText>[0]);

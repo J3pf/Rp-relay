@@ -102,6 +102,7 @@ export class AgentService {
 		conn.epoch = h.epoch;
 		conn.lastSeq = epochChanged ? 0 : previousSeq;
 		conn.lastTouchAt = epochChanged ? now : (row.last_seen_at ?? 0);
+		conn.caps = Array.isArray(h.caps) ? [...h.caps] : [];
 		repos.machines.touch(machine.id, now);
 		const prev = hub.registerAgent(conn as AgentConn & { agentId: string });
 		if (prev) this.c().messages.onAgentDisconnected(h.agentId);

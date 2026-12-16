@@ -1,0 +1,10 @@
+{
+  "v": 1,
+  "t": "user.message.ack",
+  "ts": 1760342400000,
+  "d": {
+    "clientMsgId": "01JA0000000000000000000C02",
+    "disposition": "rejected",
+    "error": "e2e_unseal_failed"
+  }
+}

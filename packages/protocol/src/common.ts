@@ -89,6 +89,17 @@ export const PromptCategory = Type.Union([
 	Type.Literal("dialog"),
 ]);
 
+/** Per-device sealed projection of a prompt carried upstream (`agent -> relay`) and stripped before app delivery. */
+export const PromptSealedView = Type.Object({
+	deviceId: Id,
+	title: SealedText,
+	message: OptNullable(SealedText),
+	options: Type.Optional(Type.Array(Option)),
+	questions: OptNullable(Type.Array(Question, { minItems: 1, maxItems: 4 })),
+	allowFreeText: Type.Optional(Type.Boolean()),
+});
+export type PromptSealedView = Static<typeof PromptSealedView>;
+
 /** Cuerpo de `prompt.open` (PROTOCOLO §4). */
 export const PromptOpen = Type.Object({
 	promptId: Id,
@@ -103,6 +114,11 @@ export const PromptOpen = Type.Object({
 	 * sellado no se difunde a ninguna conexión y viaja únicamente en el push de cada dispositivo.
 	 */
 	sealedFor: Type.Optional(Id),
+	/**
+	 * Per-device sealed prompt views for multi-device E2E delivery (PROTOCOLO-V2 §10).
+	 * The relay strips this field before broadcasting and projects each matching viewer's own view.
+	 */
+	sealedViews: Type.Optional(Type.Array(PromptSealedView, { maxItems: 64 })),
 	options: Type.Optional(Type.Array(Option)),
 	allowFreeText: Type.Optional(Type.Boolean()),
 	placeholder: OptNullable(Type.String()),
@@ -218,6 +234,7 @@ export const UserMessageAck = Type.Object({
 			Type.Literal("agent_blocked"),
 			Type.Literal("herdr_unavailable"),
 			Type.Literal("interactive_unavailable"),
+			Type.Literal("e2e_unseal_failed"),
 		]),
 	),
 });

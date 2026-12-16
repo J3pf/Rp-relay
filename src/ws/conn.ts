@@ -34,6 +34,8 @@ export interface AgentConn extends Conn {
 	/** Último `seq` aceptado de la conexión actual (descarta reenvíos). */
 	lastSeq: number;
 	lastTouchAt?: number;
+	/** Live protocol capabilities announced by this agent in `agent.hello` (e.g. `["enc1"]` or `[]`). */
+	caps?: string[];
 }
 
 export interface AppConn extends Conn {

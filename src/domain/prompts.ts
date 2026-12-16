@@ -47,9 +47,16 @@ export class PromptService {
 		const opened = summaries.prompt(row);
 		const agentRedacted = agentRow?.redacted === 1;
 		const redactedForm = withoutSealedContent(opened as unknown as Record<string, unknown>) as unknown as Prompt;
-		// Redaction always takes precedence over sealed content; sealed prompts are scoped strictly to sealedFor+enc1.
+		// Redaction always takes precedence over sealed content; sealed prompts are scoped strictly to sealedFor+enc1 or sealedViews.
 		if (agentRedacted) {
 			hub.broadcastApps(envelope("prompt.opened", redactedForm), { mode: "foreground" });
+		} else if (Array.isArray(opened.sealedViews) && opened.sealedViews.length > 0) {
+			for (const c of hub.readyApps("foreground")) {
+				hub.sendApp(
+					c,
+					envelope("prompt.opened", projectPromptForViewer(opened, { deviceId: c.deviceId, enc1: c.enc1 === true })),
+				);
+			}
 		} else {
 			const carried = carriesSealedText(opened as Parameters<typeof carriesSealedText>[0]);
 			const sealedFor = typeof opened.sealedFor === "string" ? opened.sealedFor : null;

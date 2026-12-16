@@ -50,6 +50,7 @@ export const AgentHello = Type.Object({
 	thinking: OptNullable(Type.String()),
 	status: AgentStatus,
 	openPrompts: Type.Optional(Type.Array(PromptOpen)),
+	caps: Type.Optional(Caps),
 });
 export type AgentHello = Static<typeof AgentHello>;
 
