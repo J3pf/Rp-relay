@@ -6,6 +6,24 @@ export const OptNullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union
 
 export const Id = Type.String({ minLength: 1, maxLength: 256 });
 
+export const QuotaPaceStatus = Type.Union([Type.Literal("reserve"), Type.Literal("on-pace"), Type.Literal("deficit")]);
+export type QuotaPaceStatus = Static<typeof QuotaPaceStatus>;
+
+export const QuotaProvenance = Type.Union([
+	Type.Literal("live-api"),
+	Type.Literal("cli-usage"),
+	Type.Literal("statusline"),
+	Type.Literal("sticky-cache"),
+]);
+export type QuotaProvenance = Static<typeof QuotaProvenance>;
+
+export const QuotaSpend = Type.Object({
+	used: Type.Number(),
+	limit: OptNullable(Type.Number()),
+	currency: OptNullable(Type.String()),
+});
+export type QuotaSpend = Static<typeof QuotaSpend>;
+
 export const QuotaWindow = Type.Object({
 	id: Type.String(),
 	label: OptNullable(Type.String()),
@@ -14,6 +32,10 @@ export const QuotaWindow = Type.Object({
 	resetsAt: OptNullable(Type.String()),
 	resetsInSec: OptNullable(Type.Integer()),
 	note: OptNullable(Type.String()),
+	sparkline: OptNullable(Type.String()),
+	burnPctPerHour: OptNullable(Type.Number()),
+	paceStatus: OptNullable(QuotaPaceStatus),
+	runsOutInSec: OptNullable(Type.Integer()),
 });
 export type QuotaWindow = Static<typeof QuotaWindow>;
 
@@ -27,6 +49,13 @@ export const MachineQuota = Type.Object({
 	primaryWindowId: OptNullable(Type.String()),
 	windows: Type.Array(QuotaWindow),
 	updatedAt: OptNullable(Type.String()),
+	recommended: Type.Optional(Type.Boolean()),
+	recommendedReason: OptNullable(Type.String()),
+	resetCredits: OptNullable(Type.Number()),
+	staleAgeSec: OptNullable(Type.Integer()),
+	incident: OptNullable(Type.String()),
+	provenance: OptNullable(QuotaProvenance),
+	spend: OptNullable(QuotaSpend),
 });
 export type MachineQuota = Static<typeof MachineQuota>;
 

@@ -1,0 +1,88 @@
+{
+  "v": 1,
+  "t": "host.quotas",
+  "ts": 1760342400000,
+  "d": {
+    "quotas": [
+      {
+        "family": "claude",
+        "label": "Claude (Pi)",
+        "plan": "pro",
+        "ok": true,
+        "notConfigured": false,
+        "error": null,
+        "primaryWindowId": "5h",
+        "recommended": true,
+        "recommendedReason": "86% left · reserve pace",
+        "resetCredits": null,
+        "staleAgeSec": 180,
+        "incident": "Elevated API errors",
+        "provenance": "live-api",
+        "spend": {
+          "used": 4.2,
+          "limit": 20,
+          "currency": "USD"
+        },
+        "windows": [
+          {
+            "id": "5h",
+            "label": "5h",
+            "usedPercent": 14.0,
+            "remainingPercent": 86.0,
+            "resetsAt": "2026-10-15T10:43:17.000Z",
+            "resetsInSec": 10800,
+            "note": null,
+            "sparkline": "▁▂▃▄",
+            "burnPctPerHour": 12.4,
+            "paceStatus": "reserve",
+            "runsOutInSec": null
+          },
+          {
+            "id": "weekly",
+            "label": "Weekly",
+            "usedPercent": 54.0,
+            "remainingPercent": 46.0,
+            "resetsAt": "2026-10-20T10:43:17.000Z",
+            "resetsInSec": 432000,
+            "note": null,
+            "sparkline": "▂▃▄▅▆",
+            "burnPctPerHour": 2.1,
+            "paceStatus": "deficit",
+            "runsOutInSec": 205200
+          }
+        ],
+        "updatedAt": "2026-10-15T05:43:14.794Z"
+      },
+      {
+        "family": "codex",
+        "label": "Codex",
+        "plan": "plus",
+        "ok": true,
+        "notConfigured": false,
+        "error": null,
+        "primaryWindowId": "5h",
+        "recommended": false,
+        "recommendedReason": null,
+        "resetCredits": 2,
+        "staleAgeSec": null,
+        "incident": null,
+        "windows": [
+          {
+            "id": "5h",
+            "label": "5h",
+            "usedPercent": 40.0,
+            "remainingPercent": 60.0,
+            "resetsAt": "2026-10-15T10:43:17.000Z",
+            "resetsInSec": 12000,
+            "note": null,
+            "sparkline": "▃▄▅",
+            "burnPctPerHour": 8.0,
+            "paceStatus": "on-pace",
+            "runsOutInSec": null
+          }
+        ],
+        "updatedAt": "2026-10-15T05:43:14.794Z"
+      }
+    ]
+  }
+}
