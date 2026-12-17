@@ -1,0 +1,28 @@
+{
+	"v": 1,
+	"t": "agent.control.result",
+	"id": "01J0000000000000000000AC01",
+	"d": {
+		"reqId": "req-models-1",
+		"agentId": "m1:s1",
+		"ok": true,
+		"action": "list_models",
+		"models": {
+			"available": true,
+			"activeProvider": "anthropic",
+			"activeModelId": "claude-sonnet-4-5",
+			"items": [
+				{
+					"provider": "anthropic",
+					"id": "claude-sonnet-4-5",
+					"name": "Claude Sonnet 4.5",
+					"reasoning": true,
+					"inputCost": 3.0,
+					"outputCost": 15.0,
+					"cacheReadCost": 0.3,
+					"active": true
+				}
+			]
+		}
+	}
+}

@@ -87,6 +87,7 @@ export const HostSpawn = Type.Object({
 	herdrTarget: Type.Optional(HerdrTarget),
 	initialPrompt: Type.Optional(Type.String()),
 	sessionId: Type.Optional(Type.String()),
+	continueLast: Type.Optional(Type.Boolean()),
 	worktree: Type.Optional(HostWorktreeSpec),
 });
 export type HostSpawn = Static<typeof HostSpawn>;
@@ -327,6 +328,126 @@ export const HostMemoryResult = Type.Object({
 	error: Type.Optional(Type.String()),
 });
 export type HostMemoryResult = Static<typeof HostMemoryResult>;
+
+export const HostGentleSessionsAction = Type.Union([
+	Type.Literal("list"),
+	Type.Literal("wake"),
+	Type.Literal("hibernate"),
+	Type.Literal("close"),
+]);
+export type HostGentleSessionsAction = Static<typeof HostGentleSessionsAction>;
+
+export const HostGentleSessions = Type.Object({
+	machineId: Id,
+	action: HostGentleSessionsAction,
+	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+	undoSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 600 })),
+});
+export type HostGentleSessions = Static<typeof HostGentleSessions>;
+
+export const HostGentleSessionItem = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 256 }),
+	title: Type.String({ maxLength: 256 }),
+	cwd: OptNullable(Type.String({ maxLength: 1024 })),
+	state: OptNullable(Type.String({ maxLength: 32 })),
+	since: Type.Optional(Type.Number({ minimum: 0 })),
+	error: OptNullable(Type.String({ maxLength: 500 })),
+	hibernated: Type.Optional(Type.Boolean()),
+	restored: Type.Optional(Type.Boolean()),
+	sessionFile: OptNullable(Type.String({ maxLength: 1024 })),
+});
+export type HostGentleSessionItem = Static<typeof HostGentleSessionItem>;
+
+export const HostGentleSessionsResult = Type.Object({
+	available: Type.Boolean(),
+	ok: Type.Boolean(),
+	action: HostGentleSessionsAction,
+	sessions: Type.Optional(Type.Array(HostGentleSessionItem, { maxItems: 200 })),
+	sessionId: Type.Optional(Type.String({ maxLength: 256 })),
+	error: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type HostGentleSessionsResult = Static<typeof HostGentleSessionsResult>;
+
+export const HostGentleBotsAction = Type.Union([
+	Type.Literal("list"),
+	Type.Literal("create"),
+	Type.Literal("delete"),
+	Type.Literal("list_assignments"),
+	Type.Literal("submit_assignment"),
+	Type.Literal("start_assignment"),
+	Type.Literal("list_replies"),
+	Type.Literal("append_reply"),
+	Type.Literal("get_daily"),
+	Type.Literal("set_daily"),
+]);
+export type HostGentleBotsAction = Static<typeof HostGentleBotsAction>;
+
+export const HostGentleBots = Type.Object({
+	machineId: Id,
+	action: HostGentleBotsAction,
+	botId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+	name: Type.Optional(Type.String({ minLength: 1, maxLength: 120 })),
+	instructions: Type.Optional(Type.String({ maxLength: 8000 })),
+	cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+	assignmentId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })),
+	text: Type.Optional(Type.String({ maxLength: 8000 })),
+	workKey: Type.Optional(Type.String({ maxLength: 128 })),
+	time: Type.Optional(Type.String({ maxLength: 16 })),
+	days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { maxItems: 7 })),
+	enabled: Type.Optional(Type.Boolean()),
+});
+export type HostGentleBots = Static<typeof HostGentleBots>;
+
+export const HostGentleBot = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 64 }),
+	name: Type.String({ maxLength: 120 }),
+	instructions: Type.String({ maxLength: 8000 }),
+	cwd: Type.String({ maxLength: 1024 }),
+});
+export type HostGentleBot = Static<typeof HostGentleBot>;
+
+export const HostGentleBotAssignment = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 64 }),
+	botId: Type.String({ minLength: 1, maxLength: 64 }),
+	text: Type.String({ maxLength: 8000 }),
+	state: Type.String({ maxLength: 32 }),
+	runState: OptNullable(Type.String({ maxLength: 32 })),
+	sessionId: OptNullable(Type.String({ maxLength: 256 })),
+	sessionAvailable: Type.Optional(Type.Boolean()),
+	reason: OptNullable(Type.String({ maxLength: 500 })),
+});
+export type HostGentleBotAssignment = Static<typeof HostGentleBotAssignment>;
+
+export const HostGentleBotReply = Type.Object({
+	id: Type.String({ maxLength: 64 }),
+	text: Type.String({ maxLength: 8000 }),
+	createdAt: Type.Optional(Type.Number({ minimum: 0 })),
+});
+export type HostGentleBotReply = Static<typeof HostGentleBotReply>;
+
+export const HostGentleBotDaily = Type.Object({
+	enabled: Type.Boolean(),
+	workKey: Type.Optional(Type.String({ maxLength: 128 })),
+	text: Type.Optional(Type.String({ maxLength: 8000 })),
+	time: Type.Optional(Type.String({ maxLength: 16 })),
+	days: Type.Optional(Type.Array(Type.Integer({ minimum: 0, maximum: 6 }), { maxItems: 7 })),
+	clockTime: Type.Optional(Type.String({ maxLength: 16 })),
+});
+export type HostGentleBotDaily = Static<typeof HostGentleBotDaily>;
+
+export const HostGentleBotsResult = Type.Object({
+	available: Type.Boolean(),
+	ok: Type.Boolean(),
+	action: HostGentleBotsAction,
+	bots: Type.Optional(Type.Array(HostGentleBot, { maxItems: 100 })),
+	bot: OptNullable(HostGentleBot),
+	assignments: Type.Optional(Type.Array(HostGentleBotAssignment, { maxItems: 100 })),
+	assignment: OptNullable(HostGentleBotAssignment),
+	replies: Type.Optional(Type.Array(HostGentleBotReply, { maxItems: 200 })),
+	daily: OptNullable(HostGentleBotDaily),
+	error: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type HostGentleBotsResult = Static<typeof HostGentleBotsResult>;
 
 export const HostSummary = Type.Object({
 	machineId: Id,

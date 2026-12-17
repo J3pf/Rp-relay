@@ -35,6 +35,8 @@ export const APP_HOST_RPC_TYPES = new Set([
 	"host.term.input",
 	"host.worktree.remove",
 	"host.memory.query",
+	"host.gentle_sessions",
+	"host.gentle_bots",
 ]);
 
 type HostRequestResult = { ok: true; d: any } | { ok: false; code: string; message: string };
@@ -87,6 +89,8 @@ const HOST_FORWARD: Record<string, number> = {
 	"host.tunnel.http.req": 2,
 	"host.worktree.remove": 1,
 	"host.memory.query": 1,
+	"host.gentle_sessions": 2,
+	"host.gentle_bots": 2,
 };
 
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */

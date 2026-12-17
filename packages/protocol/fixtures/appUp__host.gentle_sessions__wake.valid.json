@@ -1,0 +1,10 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions",
+	"id": "01J0000000000000000000GS01",
+	"d": {
+		"machineId": "m-devbox",
+		"action": "wake",
+		"sessionId": "sess-hibernated-1"
+	}
+}

@@ -132,6 +132,20 @@ export const AgentControlAction = Type.Union([
 	Type.Literal("clear_profile"),
 	Type.Literal("list_sessions"),
 	Type.Literal("switch_session"),
+	Type.Literal("list_jobs"),
+	Type.Literal("get_job_output"),
+	Type.Literal("cancel_job"),
+	Type.Literal("get_changes"),
+	Type.Literal("get_change_diff"),
+	Type.Literal("get_subagent_thread"),
+	Type.Literal("get_background_subagents"),
+	Type.Literal("set_background_subagents"),
+	Type.Literal("get_update_status"),
+	Type.Literal("list_models"),
+	Type.Literal("set_model"),
+	Type.Literal("get_queue"),
+	Type.Literal("edit_queued"),
+	Type.Literal("send_queued_now"),
 ]);
 export type AgentControlAction = Static<typeof AgentControlAction>;
 
@@ -140,6 +154,12 @@ export type GentleProfileMode = Static<typeof GentleProfileMode>;
 
 export const GentleSessionsScope = Type.Union([Type.Literal("project"), Type.Literal("all")]);
 export type GentleSessionsScope = Static<typeof GentleSessionsScope>;
+
+export const GentleBackgroundPolicy = Type.Union([Type.Literal("on"), Type.Literal("off")]);
+export type GentleBackgroundPolicy = Static<typeof GentleBackgroundPolicy>;
+
+export const AgentQueueKind = Type.Union([Type.Literal("steer"), Type.Literal("followUp")]);
+export type AgentQueueKind = Static<typeof AgentQueueKind>;
 
 export const AgentControlPayload = Type.Object({
 	action: AgentControlAction,
@@ -152,6 +172,15 @@ export const AgentControlPayload = Type.Object({
 	confirmation: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 	sessionScope: Type.Optional(GentleSessionsScope),
 	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+	jobId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	rootId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	filePath: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+	sinceVersion: Type.Optional(Type.Integer({ minimum: 0 })),
+	policy: Type.Optional(GentleBackgroundPolicy),
+	provider: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	modelId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+	queueKind: Type.Optional(AgentQueueKind),
+	queueIndex: Type.Optional(Type.Integer({ minimum: 0, maximum: 500 })),
 });
 export type AgentControlPayload = Static<typeof AgentControlPayload>;
 
@@ -272,6 +301,134 @@ export const GentleSessionsState = Type.Object({
 });
 export type GentleSessionsState = Static<typeof GentleSessionsState>;
 
+export const GentleJobItem = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	label: Type.String({ maxLength: 256 }),
+	status: Type.String({ maxLength: 32 }),
+	startedAt: Type.Optional(Type.Number({ minimum: 0 })),
+	elapsedMs: Type.Optional(Type.Number({ minimum: 0 })),
+	finishedAt: Type.Optional(Type.Number({ minimum: 0 })),
+	exitCode: OptNullable(Type.Integer()),
+});
+export type GentleJobItem = Static<typeof GentleJobItem>;
+
+export const GentleJobsState = Type.Object({
+	available: Type.Boolean(),
+	running: Type.Array(GentleJobItem, { maxItems: 50 }),
+	recent: Type.Array(GentleJobItem, { maxItems: 50 }),
+});
+export type GentleJobsState = Static<typeof GentleJobsState>;
+
+export const GentleJobOutput = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	label: Type.Optional(Type.String({ maxLength: 256 })),
+	status: Type.Optional(Type.String({ maxLength: 32 })),
+	output: Type.String({ maxLength: 131_072 }),
+	truncated: Type.Boolean(),
+});
+export type GentleJobOutput = Static<typeof GentleJobOutput>;
+
+export const GentleChangeRoot = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	label: Type.String({ maxLength: 256 }),
+});
+export type GentleChangeRoot = Static<typeof GentleChangeRoot>;
+
+export const GentleChangeFile = Type.Object({
+	root: Type.String({ minLength: 1, maxLength: 128 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	status: Type.String({ maxLength: 32 }),
+	added: Type.Optional(Type.Integer({ minimum: 0 })),
+	deleted: Type.Optional(Type.Integer({ minimum: 0 })),
+});
+export type GentleChangeFile = Static<typeof GentleChangeFile>;
+
+export const GentleChangesState = Type.Object({
+	available: Type.Boolean(),
+	roots: Type.Array(GentleChangeRoot, { maxItems: 32 }),
+	files: Type.Array(GentleChangeFile, { maxItems: 250 }),
+	truncated: Type.Boolean(),
+});
+export type GentleChangesState = Static<typeof GentleChangesState>;
+
+export const GentleChangeDiff = Type.Object({
+	root: Type.String({ minLength: 1, maxLength: 128 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	diff: Type.String({ maxLength: 131_072 }),
+	truncated: Type.Boolean(),
+});
+export type GentleChangeDiff = Static<typeof GentleChangeDiff>;
+
+export const GentleSubagentThreadItem = Type.Object({
+	kind: Type.String({ maxLength: 32 }),
+	text: Type.Optional(Type.String({ maxLength: 16_384 })),
+	name: Type.Optional(Type.String({ maxLength: 128 })),
+	args: Type.Optional(Type.String({ maxLength: 4096 })),
+	running: Type.Optional(Type.Boolean()),
+	isError: Type.Optional(Type.Boolean()),
+	output: Type.Optional(Type.String({ maxLength: 16_384 })),
+});
+export type GentleSubagentThreadItem = Static<typeof GentleSubagentThreadItem>;
+
+export const GentleSubagentThread = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	version: Type.Integer({ minimum: 0 }),
+	items: Type.Array(GentleSubagentThreadItem, { maxItems: 200 }),
+	dropped: Type.Optional(Type.Integer({ minimum: 0 })),
+	truncated: Type.Boolean(),
+});
+export type GentleSubagentThread = Static<typeof GentleSubagentThread>;
+
+export const GentleBackgroundSubagentsState = Type.Object({
+	available: Type.Boolean(),
+	effective: Type.Boolean(),
+	source: Type.Optional(Type.String({ maxLength: 32 })),
+	capability: Type.Optional(Type.String({ maxLength: 32 })),
+	status: Type.Optional(Type.String({ maxLength: 64 })),
+	confirmation: Type.Optional(Type.String({ maxLength: 128 })),
+	message: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type GentleBackgroundSubagentsState = Static<typeof GentleBackgroundSubagentsState>;
+
+export const GentleUpdateStatus = Type.Object({
+	available: Type.Boolean(),
+	current: Type.Optional(Type.String({ maxLength: 64 })),
+	latest: Type.Optional(Type.String({ maxLength: 64 })),
+	updateAvailable: Type.Optional(Type.Boolean()),
+	notes: Type.Optional(Type.String({ maxLength: 1000 })),
+});
+export type GentleUpdateStatus = Static<typeof GentleUpdateStatus>;
+
+export const AgentModelInfo = Type.Object({
+	provider: Type.String({ minLength: 1, maxLength: 128 }),
+	id: Type.String({ minLength: 1, maxLength: 256 }),
+	name: Type.String({ maxLength: 256 }),
+	reasoning: Type.Optional(Type.Boolean()),
+	inputCost: Type.Optional(Type.Number({ minimum: 0 })),
+	outputCost: Type.Optional(Type.Number({ minimum: 0 })),
+	cacheReadCost: Type.Optional(Type.Number({ minimum: 0 })),
+	cacheWriteCost: Type.Optional(Type.Number({ minimum: 0 })),
+	active: Type.Optional(Type.Boolean()),
+});
+export type AgentModelInfo = Static<typeof AgentModelInfo>;
+
+export const AgentModelsState = Type.Object({
+	available: Type.Boolean(),
+	activeProvider: OptNullable(Type.String({ maxLength: 128 })),
+	activeModelId: OptNullable(Type.String({ maxLength: 256 })),
+	items: Type.Array(AgentModelInfo, { maxItems: 500 }),
+});
+export type AgentModelsState = Static<typeof AgentModelsState>;
+
+export const AgentQueueState = Type.Object({
+	available: Type.Boolean(),
+	canEdit: Type.Boolean(),
+	steering: Type.Array(Type.String({ maxLength: 8192 }), { maxItems: 64 }),
+	followUp: Type.Array(Type.String({ maxLength: 8192 }), { maxItems: 64 }),
+	poppedText: OptNullable(Type.String({ maxLength: 8192 })),
+});
+export type AgentQueueState = Static<typeof AgentQueueState>;
+
 export const AgentControlResult = Type.Object({
 	reqId: Id,
 	agentId: Type.Optional(Id),
@@ -284,6 +441,15 @@ export const AgentControlResult = Type.Object({
 	profiles: Type.Optional(GentleProfilesState),
 	profileResult: Type.Optional(GentleProfileApplyResult),
 	sessions: Type.Optional(GentleSessionsState),
+	jobs: Type.Optional(GentleJobsState),
+	jobOutput: Type.Optional(GentleJobOutput),
+	changes: Type.Optional(GentleChangesState),
+	changeDiff: Type.Optional(GentleChangeDiff),
+	subagentThread: Type.Optional(GentleSubagentThread),
+	backgroundSubagents: Type.Optional(GentleBackgroundSubagentsState),
+	updateStatus: Type.Optional(GentleUpdateStatus),
+	models: Type.Optional(AgentModelsState),
+	queue: Type.Optional(AgentQueueState),
 	error: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type AgentControlResult = Static<typeof AgentControlResult>;

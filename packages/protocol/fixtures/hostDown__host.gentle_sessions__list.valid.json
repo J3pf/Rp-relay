@@ -1,0 +1,9 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions",
+	"id": "01J0000000000000000000GS04",
+	"d": {
+		"machineId": "m-devbox",
+		"action": "list"
+	}
+}

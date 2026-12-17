@@ -1,0 +1,18 @@
+{
+	"v": 1,
+	"t": "host.gentle_bots.result",
+	"id": "01J0000000000000000000GB01",
+	"d": {
+		"available": true,
+		"ok": true,
+		"action": "list",
+		"bots": [
+			{
+				"id": "0123456789abcdef",
+				"name": "Nightly Reviewer",
+				"instructions": "Audit open diffs and summarize risks",
+				"cwd": "/work/RemotePi"
+			}
+		]
+	}
+}

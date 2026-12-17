@@ -163,6 +163,21 @@ export class MessageService {
 		if (req.action === "switch_session" && !req.sessionId?.trim()) {
 			throw new RelayError("bad_request", "sessionId es obligatorio para switch_session");
 		}
+		if ((req.action === "get_job_output" || req.action === "cancel_job") && !req.jobId?.trim()) {
+			throw new RelayError("bad_request", `jobId es obligatorio para ${req.action}`);
+		}
+		if (req.action === "get_change_diff" && !req.filePath?.trim()) {
+			throw new RelayError("bad_request", "filePath es obligatorio para get_change_diff");
+		}
+		if (req.action === "get_subagent_thread" && !req.taskId?.trim()) {
+			throw new RelayError("bad_request", "taskId es obligatorio para get_subagent_thread");
+		}
+		if (req.action === "set_background_subagents" && !req.policy) {
+			throw new RelayError("bad_request", "policy es obligatorio para set_background_subagents");
+		}
+		if (req.action === "set_model" && (!req.provider?.trim() || !req.modelId?.trim())) {
+			throw new RelayError("bad_request", "provider y modelId son obligatorios para set_model");
+		}
 		const conn = hub.agents.get(req.agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
 		if (this.controlWaiters.size >= MAX_CONTROL_WAITERS) {
@@ -196,6 +211,15 @@ export class MessageService {
 					...(req.confirmation?.trim() ? { confirmation: req.confirmation.trim() } : {}),
 					...(req.sessionScope !== undefined ? { sessionScope: req.sessionScope } : {}),
 					...(req.sessionId?.trim() ? { sessionId: req.sessionId.trim() } : {}),
+					...(req.jobId?.trim() ? { jobId: req.jobId.trim() } : {}),
+					...(req.rootId?.trim() ? { rootId: req.rootId.trim() } : {}),
+					...(req.filePath?.trim() ? { filePath: req.filePath.trim() } : {}),
+					...(req.sinceVersion !== undefined ? { sinceVersion: req.sinceVersion } : {}),
+					...(req.policy !== undefined ? { policy: req.policy } : {}),
+					...(req.provider?.trim() ? { provider: req.provider.trim() } : {}),
+					...(req.modelId?.trim() ? { modelId: req.modelId.trim() } : {}),
+					...(req.queueKind !== undefined ? { queueKind: req.queueKind } : {}),
+					...(req.queueIndex !== undefined ? { queueIndex: req.queueIndex } : {}),
 				},
 				{ id: ulid() },
 			),

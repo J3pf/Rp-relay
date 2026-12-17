@@ -1,0 +1,19 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions.result",
+	"id": "01J0000000000000000000GS03",
+	"d": {
+		"available": true,
+		"ok": true,
+		"action": "list",
+		"sessions": [
+			{
+				"id": "sess-1",
+				"title": "RemotePi",
+				"cwd": "/work/RemotePi",
+				"state": "idle",
+				"hibernated": true
+			}
+		]
+	}
+}

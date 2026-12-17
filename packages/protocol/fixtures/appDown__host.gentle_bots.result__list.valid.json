@@ -1,0 +1,11 @@
+{
+	"v": 1,
+	"t": "host.gentle_bots.result",
+	"id": "01J0000000000000000000GB03",
+	"d": {
+		"available": true,
+		"ok": true,
+		"action": "list",
+		"bots": []
+	}
+}
