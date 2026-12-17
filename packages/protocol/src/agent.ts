@@ -450,6 +450,7 @@ export const AgentControlResult = Type.Object({
 	updateStatus: Type.Optional(GentleUpdateStatus),
 	models: Type.Optional(AgentModelsState),
 	queue: Type.Optional(AgentQueueState),
+	desktopRpcAvailable: Type.Optional(Type.Boolean()),
 	error: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type AgentControlResult = Static<typeof AgentControlResult>;
