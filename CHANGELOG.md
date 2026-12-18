@@ -7,6 +7,15 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-17
+
+### Añadido
+- **Protocolo Gentle Shell v0.1.37**: nuevos RPCs `host.gentle_sessions` (`list`/`wake`/`hibernate`/`close`), `host.gentle_bots` (bots privados, asignaciones, respuestas y agenda diaria), flag opcional `HostSpawn.continueLast` y acciones extendidas en `agent.control` / `agent.control.result` (jobs, cambios de sesión, hilo de subagentes, política `background_subagents`, estado de actualización, `list_models`/`set_model`, cola editable y `desktopRpcAvailable`).
+- **Telemetría tipada de cuotas (`piquota v0.17`)**: campos opcionales `sparkline`, `burnPctPerHour`, `paceStatus`, `runsOutInSec`, `recommended`, `recommendedReason`, `resetCredits`, `staleAgeSec`, `incident`, `provenance` y `spend` en `MachineQuota` / `QuotaWindow`, con fixtures sincronizados.
+
+### Compatibilidad
+- **Aditivo sobre 0.13.0**: sin migraciones SQLite ni rupturas de contrato (`WIRE_VERSION = 1`).
+
 ## [0.13.0] - 2026-12-16
 
 ### Añadido
