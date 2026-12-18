@@ -27,6 +27,7 @@
     "subagents": {
       "available": true,
       "items": []
-    }
+    },
+    "desktopRpcAvailable": true
   }
 }

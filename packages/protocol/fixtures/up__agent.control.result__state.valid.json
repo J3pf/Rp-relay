@@ -42,6 +42,7 @@
           "activeTool": "read"
         }
       ]
-    }
+    },
+    "desktopRpcAvailable": true
   }
 }
