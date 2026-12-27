@@ -1,0 +1,11 @@
+{
+	"v": 1,
+	"t": "host.agy_catalog.result",
+	"id": "01JGYCAT000000000000000004",
+	"d": {
+		"available": true,
+		"models": [],
+		"agents": [],
+		"conversations": []
+	}
+}

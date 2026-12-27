@@ -1,0 +1,28 @@
+{
+	"v": 1,
+	"t": "host.agy_catalog.result",
+	"id": "01JGYCAT000000000000000003",
+	"d": {
+		"available": true,
+		"models": [
+			{
+				"provider": "google",
+				"id": "gemini-4-neon-high",
+				"name": "Gemini Neon (High)",
+				"reasoning": true
+			}
+		],
+		"agents": ["jd-judge-a"],
+		"conversations": [
+			{
+				"id": "714f3508-72d1-45fb-bae6-89ddfec13d7a",
+				"title": "AGY Integration",
+				"status": "active",
+				"sizeLabel": "12.4 MB",
+				"modifiedAt": "2026-12-27 14:00"
+			}
+		],
+		"acpAvailable": true,
+		"serverRunning": false
+	}
+}

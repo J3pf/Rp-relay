@@ -1,0 +1,9 @@
+{
+	"v": 1,
+	"t": "host.agy_catalog",
+	"id": "01JGYCAT000000000000000001",
+	"d": {
+		"machineId": "m-workstation",
+		"refresh": true
+	}
+}

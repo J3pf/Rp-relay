@@ -1,4 +1,5 @@
 import { type Static, Type } from "@sinclair/typebox";
+import { AgentModelInfo, AgyEffortLevel, AgyExecutionMode } from "./agent.js";
 import { Id, MachineQuota, Nullable, OptNullable } from "./common.js";
 
 export const HostBackends = Type.Object({
@@ -82,6 +83,7 @@ export const HostSpawn = Type.Object({
 			Type.Literal("tmux"),
 			Type.Literal("wt"),
 			Type.Literal("console"),
+			Type.Literal("acp"),
 		]),
 	),
 	herdrTarget: Type.Optional(HerdrTarget),
@@ -89,6 +91,13 @@ export const HostSpawn = Type.Object({
 	sessionId: Type.Optional(Type.String()),
 	continueLast: Type.Optional(Type.Boolean()),
 	worktree: Type.Optional(HostWorktreeSpec),
+	model: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+	effort: Type.Optional(AgyEffortLevel),
+	mode: Type.Optional(AgyExecutionMode),
+	sandbox: Type.Optional(Type.Boolean()),
+	agent: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	addDirs: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 1024 }), { maxItems: 16 })),
+	resumeConversationId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 });
 export type HostSpawn = Static<typeof HostSpawn>;
 export const HostSpawned = Type.Object({
@@ -448,6 +457,55 @@ export const HostGentleBotsResult = Type.Object({
 	error: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type HostGentleBotsResult = Static<typeof HostGentleBotsResult>;
+
+export const HostAgyConversation = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	title: Type.String({ maxLength: 256 }),
+	status: OptNullable(Type.String({ maxLength: 32 })),
+	sizeLabel: OptNullable(Type.String({ maxLength: 32 })),
+	modifiedAt: OptNullable(Type.String({ maxLength: 64 })),
+});
+export type HostAgyConversation = Static<typeof HostAgyConversation>;
+
+export const HostAgyCatalog = Type.Object({
+	machineId: Id,
+	refresh: Type.Optional(Type.Boolean()),
+});
+export type HostAgyCatalog = Static<typeof HostAgyCatalog>;
+
+export const HostAgyCatalogResult = Type.Object({
+	available: Type.Boolean(),
+	models: Type.Array(AgentModelInfo, { maxItems: 200 }),
+	agents: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 200 }),
+	conversations: Type.Array(HostAgyConversation, { maxItems: 200 }),
+	acpAvailable: Type.Optional(Type.Boolean()),
+	serverRunning: Type.Optional(Type.Boolean()),
+	error: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type HostAgyCatalogResult = Static<typeof HostAgyCatalogResult>;
+
+export const HostAgyArtifact = Type.Object({
+	name: Type.String({ minLength: 1, maxLength: 256 }),
+	path: Type.String({ minLength: 1, maxLength: 1024 }),
+	size: Type.Integer({ minimum: 0 }),
+	mtimeMs: Type.Number({ minimum: 0 }),
+	kind: Type.Union([Type.Literal("markdown"), Type.Literal("image"), Type.Literal("other")]),
+});
+export type HostAgyArtifact = Static<typeof HostAgyArtifact>;
+
+export const HostAgyArtifacts = Type.Object({
+	machineId: Id,
+	conversationId: Type.String({ minLength: 1, maxLength: 128 }),
+});
+export type HostAgyArtifacts = Static<typeof HostAgyArtifacts>;
+
+export const HostAgyArtifactsResult = Type.Object({
+	available: Type.Boolean(),
+	conversationId: Type.String({ minLength: 1, maxLength: 128 }),
+	artifacts: Type.Array(HostAgyArtifact, { maxItems: 200 }),
+	error: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type HostAgyArtifactsResult = Static<typeof HostAgyArtifactsResult>;
 
 export const HostSummary = Type.Object({
 	machineId: Id,

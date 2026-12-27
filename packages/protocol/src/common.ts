@@ -79,7 +79,7 @@ export const Question = Type.Object({
 
 /** Respuesta a un prompt (PROTOCOLO §5). */
 export const Answer = Type.Union([
-	Type.Object({ optionIds: Type.Array(Type.String()) }),
+	Type.Object({ optionIds: Type.Array(Type.String()), text: Type.Optional(SealedText) }),
 	Type.Object({ confirmed: Type.Boolean() }),
 	Type.Object({ text: SealedText }),
 	Type.Object({ cancelled: Type.Boolean() }),
@@ -342,5 +342,7 @@ export const SubagentUpdateEvent = Type.Object({
 	error: OptNullable(Type.String()),
 	result: OptNullable(Type.Unknown()),
 	tools: OptNullable(Type.Array(Type.String())),
+	swarmRole: OptNullable(Type.String()),
+	workflowPhase: OptNullable(Type.String()),
 });
 export type SubagentUpdateEvent = Static<typeof SubagentUpdateEvent>;

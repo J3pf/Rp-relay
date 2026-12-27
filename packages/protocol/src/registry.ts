@@ -42,6 +42,10 @@ import { AnswerBody, Prompt, PromptOpen, PromptResolved, UserMessageAck, UserMes
 import type { Envelope } from "./envelope.js";
 import { ErrorBody } from "./envelope.js";
 import {
+	HostAgyArtifacts,
+	HostAgyArtifactsResult,
+	HostAgyCatalog,
+	HostAgyCatalogResult,
 	HostDirs,
 	HostFileExport,
 	HostFileExportResult,
@@ -155,6 +159,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.memory.query": HostMemoryQuery,
 		"host.gentle_sessions": HostGentleSessions,
 		"host.gentle_bots": HostGentleBots,
+		"host.agy_catalog": HostAgyCatalog,
+		"host.agy_artifacts": HostAgyArtifacts,
 		"mesh.subscribe": MeshSubscribe,
 		"mesh.unsubscribe": MeshUnsubscribe,
 	},
@@ -191,6 +197,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.memory.result": HostMemoryResult,
 		"host.gentle_sessions.result": HostGentleSessionsResult,
 		"host.gentle_bots.result": HostGentleBotsResult,
+		"host.agy_catalog.result": HostAgyCatalogResult,
+		"host.agy_artifacts.result": HostAgyArtifactsResult,
 		"mesh.snapshot": MeshSnapshot,
 		"mesh.update": MeshUpdate,
 		"mesh.comm": MeshComm,
@@ -214,6 +222,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.memory.result": HostMemoryResult,
 		"host.gentle_sessions.result": HostGentleSessionsResult,
 		"host.gentle_bots.result": HostGentleBotsResult,
+		"host.agy_catalog.result": HostAgyCatalogResult,
+		"host.agy_artifacts.result": HostAgyArtifactsResult,
 		"host.quotas": HostQuotas,
 		ack: Ack,
 		error: ErrorBody,
@@ -236,6 +246,8 @@ export const SCHEMAS: Record<Channel, Record<string, TSchema>> = {
 		"host.memory.query": HostMemoryQuery,
 		"host.gentle_sessions": HostGentleSessions,
 		"host.gentle_bots": HostGentleBots,
+		"host.agy_catalog": HostAgyCatalog,
+		"host.agy_artifacts": HostAgyArtifacts,
 		error: ErrorBody,
 	},
 };

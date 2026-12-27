@@ -146,8 +146,31 @@ export const AgentControlAction = Type.Union([
 	Type.Literal("get_queue"),
 	Type.Literal("edit_queued"),
 	Type.Literal("send_queued_now"),
+	Type.Literal("set_effort"),
+	Type.Literal("set_thinking"),
+	Type.Literal("set_agy_mode"),
+	Type.Literal("rename_session"),
+	Type.Literal("compact_conversations"),
 ]);
 export type AgentControlAction = Static<typeof AgentControlAction>;
+
+export const AgyEffortLevel = Type.Union([
+	Type.Literal("none"),
+	Type.Literal("low"),
+	Type.Literal("medium"),
+	Type.Literal("high"),
+	Type.Literal("xhigh"),
+	Type.Literal("max"),
+]);
+export type AgyEffortLevel = Static<typeof AgyEffortLevel>;
+
+export const AgyExecutionMode = Type.Union([
+	Type.Literal("default"),
+	Type.Literal("accept-edits"),
+	Type.Literal("auto"),
+	Type.Literal("plan"),
+]);
+export type AgyExecutionMode = Static<typeof AgyExecutionMode>;
 
 export const GentleProfileMode = Type.Union([Type.Literal("session"), Type.Literal("default")]);
 export type GentleProfileMode = Static<typeof GentleProfileMode>;
@@ -181,6 +204,10 @@ export const AgentControlPayload = Type.Object({
 	modelId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 	queueKind: Type.Optional(AgentQueueKind),
 	queueIndex: Type.Optional(Type.Integer({ minimum: 0, maximum: 500 })),
+	effort: Type.Optional(AgyEffortLevel),
+	agyMode: Type.Optional(AgyExecutionMode),
+	name: Type.Optional(Type.String({ minLength: 1, maxLength: 200 })),
+	conversationIds: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: 128 }), { maxItems: 50 })),
 });
 export type AgentControlPayload = Static<typeof AgentControlPayload>;
 
@@ -429,6 +456,19 @@ export const AgentQueueState = Type.Object({
 });
 export type AgentQueueState = Static<typeof AgentQueueState>;
 
+export const AgyControlState = Type.Object({
+	available: Type.Boolean(),
+	effort: OptNullable(AgyEffortLevel),
+	availableEfforts: Type.Optional(Type.Array(AgyEffortLevel, { maxItems: 8 })),
+	showThinking: Type.Optional(Type.Boolean()),
+	mode: OptNullable(AgyExecutionMode),
+	conversationId: OptNullable(Type.String({ maxLength: 128 })),
+	conversationTitle: OptNullable(Type.String({ maxLength: 200 })),
+	acpBacked: Type.Optional(Type.Boolean()),
+	serverAvailable: Type.Optional(Type.Boolean()),
+});
+export type AgyControlState = Static<typeof AgyControlState>;
+
 export const AgentControlResult = Type.Object({
 	reqId: Id,
 	agentId: Type.Optional(Id),
@@ -450,6 +490,7 @@ export const AgentControlResult = Type.Object({
 	updateStatus: Type.Optional(GentleUpdateStatus),
 	models: Type.Optional(AgentModelsState),
 	queue: Type.Optional(AgentQueueState),
+	agy: Type.Optional(AgyControlState),
 	desktopRpcAvailable: Type.Optional(Type.Boolean()),
 	error: Type.Optional(Type.String({ maxLength: 500 })),
 });
