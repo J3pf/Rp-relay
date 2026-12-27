@@ -136,4 +136,54 @@ describe("agent.control RPC routing", () => {
 		agentB.close();
 		app.close();
 	});
+
+	it("forwards AGY control fields (effort, agyMode, name, conversationIds) and validates required params", async () => {
+		const m = await pairMachine(t);
+		const d = await pairDevice(t);
+		const { client: agent, agentId } = await connectAgent(t, m);
+		const { client: app } = await connectApp(t, d);
+
+		const idEff = app.send("agent.control", { agentId, action: "set_effort", effort: "high" });
+		const reqEff = await agent.next("agent.control");
+		expect(reqEff.d).toMatchObject({ action: "set_effort", effort: "high" });
+		agent.send("agent.control.result", { reqId: (reqEff.d as any).reqId, action: "set_effort", ok: true });
+		const resEff = await app.next("agent.control.result");
+		expect(resEff.re).toBe(idEff);
+
+		const idMode = app.send("agent.control", { agentId, action: "set_agy_mode", agyMode: "plan" });
+		const reqMode = await agent.next("agent.control");
+		expect(reqMode.d).toMatchObject({ action: "set_agy_mode", agyMode: "plan" });
+		agent.send("agent.control.result", { reqId: (reqMode.d as any).reqId, action: "set_agy_mode", ok: true });
+		const resMode = await app.next("agent.control.result");
+		expect(resMode.re).toBe(idMode);
+
+		const idRen = app.send("agent.control", { agentId, action: "rename_session", name: "  Refactor Auth  " });
+		const reqRen = await agent.next("agent.control");
+		expect(reqRen.d).toMatchObject({ action: "rename_session", name: "Refactor Auth" });
+		agent.send("agent.control.result", { reqId: (reqRen.d as any).reqId, action: "rename_session", ok: true });
+		const resRen = await app.next("agent.control.result");
+		expect(resRen.re).toBe(idRen);
+
+		const idCmp = app.send("agent.control", {
+			agentId,
+			action: "compact_conversations",
+			conversationIds: ["11111111-1111-1111-1111-111111111111"],
+		});
+		const reqCmp = await agent.next("agent.control");
+		expect(reqCmp.d).toMatchObject({
+			action: "compact_conversations",
+			conversationIds: ["11111111-1111-1111-1111-111111111111"],
+		});
+		agent.send("agent.control.result", { reqId: (reqCmp.d as any).reqId, action: "compact_conversations", ok: true });
+		const resCmp = await app.next("agent.control.result");
+		expect(resCmp.re).toBe(idCmp);
+
+		const idBad = app.send("agent.control", { agentId, action: "set_effort" });
+		const errBad = await app.next("error");
+		expect(errBad.re).toBe(idBad);
+		expect(errBad.d).toMatchObject({ code: "bad_request" });
+
+		agent.close();
+		app.close();
+	});
 });

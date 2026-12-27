@@ -178,6 +178,24 @@ export class MessageService {
 		if (req.action === "set_model" && (!req.provider?.trim() || !req.modelId?.trim())) {
 			throw new RelayError("bad_request", "provider y modelId son obligatorios para set_model");
 		}
+		if (req.action === "set_effort" && !req.effort) {
+			throw new RelayError("bad_request", "effort es obligatorio para set_effort");
+		}
+		if (req.action === "set_thinking" && typeof req.enabled !== "boolean") {
+			throw new RelayError("bad_request", "enabled es obligatorio para set_thinking");
+		}
+		if (req.action === "set_agy_mode" && !req.agyMode) {
+			throw new RelayError("bad_request", "agyMode es obligatorio para set_agy_mode");
+		}
+		if (req.action === "rename_session" && !req.name?.trim()) {
+			throw new RelayError("bad_request", "name es obligatorio para rename_session");
+		}
+		if (
+			req.action === "compact_conversations" &&
+			(!Array.isArray(req.conversationIds) || req.conversationIds.length === 0)
+		) {
+			throw new RelayError("bad_request", "conversationIds es obligatorio para compact_conversations");
+		}
 		const conn = hub.agents.get(req.agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
 		if (this.controlWaiters.size >= MAX_CONTROL_WAITERS) {
@@ -220,6 +238,12 @@ export class MessageService {
 					...(req.modelId?.trim() ? { modelId: req.modelId.trim() } : {}),
 					...(req.queueKind !== undefined ? { queueKind: req.queueKind } : {}),
 					...(req.queueIndex !== undefined ? { queueIndex: req.queueIndex } : {}),
+					...(req.effort !== undefined ? { effort: req.effort } : {}),
+					...(req.agyMode !== undefined ? { agyMode: req.agyMode } : {}),
+					...(req.name?.trim() ? { name: req.name.trim() } : {}),
+					...(Array.isArray(req.conversationIds) && req.conversationIds.length > 0
+						? { conversationIds: req.conversationIds }
+						: {}),
 				},
 				{ id: ulid() },
 			),
