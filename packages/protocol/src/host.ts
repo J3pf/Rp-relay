@@ -8,6 +8,7 @@ export const HostBackends = Type.Object({
 	tmux: OptNullable(Type.String()),
 	wt: Type.Optional(Type.Boolean()),
 	console: Type.Optional(Type.Boolean()),
+	acp: OptNullable(Type.String()),
 });
 export type HostBackends = Static<typeof HostBackends>;
 
