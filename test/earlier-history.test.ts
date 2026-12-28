@@ -224,4 +224,55 @@ describe("pre-compaction earlier history (agent.history.earlier)", () => {
 		ag2.client.close();
 		app.close();
 	});
+
+	it("preserves a single entry exceeding 180 KB within frame budget instead of collapsing to an empty page", async () => {
+		const m = await pairMachine(t);
+		const dev = await pairDevice(t);
+		const ag = await connectAgent(t, m, "earlier-single-oversize");
+		const { client: app } = await connectApp(t, dev);
+
+		// 1) Single >180 KB entry with hasMore=true and an off: cursor preserves entry, hasMore, and cursor verbatim
+		const reqSingleId = app.send("agent.history.older", {
+			agentId: ag.agentId,
+			epoch: ag.hello.epoch,
+			beforeCursor: "e-50",
+			limit: 10,
+		});
+		const singleReq = await ag.client.next("agent.history.earlier");
+		const hugeText = "X".repeat(200_000);
+		ag.client.send("agent.history.earlier.result", {
+			reqId: (singleReq.d as any).reqId,
+			entries: [makeEntry(49, hugeText)],
+			historyBefore: "off:1024",
+			hasMore: true,
+		});
+		const singlePage = await app.next((e) => e.t === "agent.history.page" && e.re === reqSingleId);
+		expect((singlePage.d as any).entries).toHaveLength(1);
+		expect((singlePage.d as any).entries[0].eid).toBe("e-49");
+		expect((singlePage.d as any).hasEarlierHistory).toBe(true);
+		expect((singlePage.d as any).historyBefore).toBe("off:1024");
+
+		// 2) Multi-entry response where newest entry alone exceeds 180 KB keeps newest entry and points cursor at it
+		const reqMultiId = app.send("agent.history.older", {
+			agentId: ag.agentId,
+			epoch: ag.hello.epoch,
+			beforeCursor: "off:1024",
+			limit: 10,
+		});
+		const multiReq = await ag.client.next("agent.history.earlier");
+		ag.client.send("agent.history.earlier.result", {
+			reqId: (multiReq.d as any).reqId,
+			entries: [makeEntry(47, "small older"), makeEntry(48, hugeText)],
+			historyBefore: "off:0",
+			hasMore: false,
+		});
+		const multiPage = await app.next((e) => e.t === "agent.history.page" && e.re === reqMultiId);
+		expect((multiPage.d as any).entries).toHaveLength(1);
+		expect((multiPage.d as any).entries[0].eid).toBe("e-48");
+		expect((multiPage.d as any).hasEarlierHistory).toBe(true);
+		expect((multiPage.d as any).historyBefore).toBe("e-48");
+
+		ag.client.close();
+		app.close();
+	});
 });

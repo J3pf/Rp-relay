@@ -28,24 +28,50 @@ const MAX_EARLIER_HISTORY_WAITERS = 256;
 const EARLIER_HISTORY_TIMEOUT_MS = 10_000;
 const MAX_EARLIER_HISTORY_ENTRIES = 200;
 const EARLIER_HISTORY_BYTE_BUDGET = 180_000;
+const EARLIER_HISTORY_SINGLE_ENTRY_FRAME_BUDGET = 900_000;
 
 function capEarlierHistoryResult(result: AgentHistoryEarlierResult): AgentHistoryEarlierResult {
 	const raw = Array.isArray(result.entries) ? result.entries : [];
 	const cappedByCount =
 		raw.length > MAX_EARLIER_HISTORY_ENTRIES ? raw.slice(raw.length - MAX_EARLIER_HISTORY_ENTRIES) : raw;
-	let trimmed = cappedByCount.length < raw.length;
+	const trimmedByCount = cappedByCount.length < raw.length;
+	let trimmedByBytes = false;
 	let totalBytes = 0;
 	let startIdx = cappedByCount.length;
+	let singleBoundedEntry: Entry | null = null;
 	for (let i = cappedByCount.length - 1; i >= 0; i--) {
-		const size = Buffer.byteLength(JSON.stringify(cappedByCount[i]), "utf8") + 1;
+		const candidate = cappedByCount[i]!;
+		const size = Buffer.byteLength(JSON.stringify(candidate), "utf8") + 1;
 		if (totalBytes + size > EARLIER_HISTORY_BYTE_BUDGET) {
-			trimmed = true;
+			if (startIdx === cappedByCount.length) {
+				if (size <= EARLIER_HISTORY_SINGLE_ENTRY_FRAME_BUDGET) {
+					totalBytes += size;
+					startIdx = i;
+				} else {
+					const rawMsg =
+						candidate.msg && typeof candidate.msg === "object" ? (candidate.msg as Record<string, unknown>) : null;
+					const role = rawMsg && typeof rawMsg.role === "string" ? rawMsg.role : undefined;
+					singleBoundedEntry = {
+						...candidate,
+						msg: {
+							...(role ? { role } : {}),
+							truncated: true,
+							content: [{ type: "text", text: "[contenido truncado por tamaño]" }],
+						},
+					};
+					startIdx = i;
+				}
+				if (i > 0) trimmedByBytes = true;
+			} else {
+				trimmedByBytes = true;
+			}
 			break;
 		}
 		totalBytes += size;
 		startIdx = i;
 	}
-	const entries: Entry[] = cappedByCount.slice(startIdx);
+	const entries: Entry[] = singleBoundedEntry ? [singleBoundedEntry] : cappedByCount.slice(startIdx);
+	const trimmed = trimmedByCount || trimmedByBytes;
 	if (trimmed) {
 		const nextCursor = entries[0]?.eid ? entries[0].eid.slice(0, 256) : null;
 		return {
