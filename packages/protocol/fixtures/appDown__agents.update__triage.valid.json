@@ -1,0 +1,52 @@
+{
+	"v": 1,
+	"t": "agents.update",
+	"ts": 1760342400000,
+	"d": {
+		"upsert": [
+			{
+				"agentId": "01JA0000000000000000000001:sess-triage",
+				"machineId": "01JA0000000000000000000001",
+				"machineName": "Devbox",
+				"machineContext": "personal",
+				"machineColor": "#4F7DF3",
+				"sessionName": "triage agent",
+				"cwd": "/home/user/webapp",
+				"gitBranch": "feat/triage",
+				"model": "anthropic/claude-sonnet-5-5",
+				"status": "error",
+				"online": true,
+				"lastSeenAt": 1760342400000,
+				"openPromptCount": 1,
+				"lastMessagePreview": "Build failed on migration step",
+				"launcher": "pi",
+				"herdr": null,
+				"gentleMode": "normal",
+				"redacted": false,
+				"spawnedByHost": false,
+				"lastError": "SQLITE_CONSTRAINT: UNIQUE constraint failed",
+				"lastSeq": 42,
+				"lastDoneSeq": 38,
+				"subagentSummaries": [
+					{
+						"taskId": "sub-1",
+						"agent": "verifier",
+						"label": "Check migration",
+						"status": "running",
+						"startedAt": 1760342300000,
+						"endedAt": null
+					},
+					{
+						"taskId": "sub-2",
+						"agent": "explorer",
+						"label": "Map routes",
+						"status": "done",
+						"startedAt": 1760342100000,
+						"endedAt": 1760342200000
+					}
+				]
+			}
+		],
+		"remove": []
+	}
+}

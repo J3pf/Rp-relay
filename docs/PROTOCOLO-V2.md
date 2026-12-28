@@ -48,7 +48,7 @@ el descifrado falle, así que se fijan aquí):
 
 | Campo sellado | `t` | `id` |
 |---|---|---|
-| `prompt.open`: `title`, `message`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` |
+| `prompt.open`: `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` |
 | `prompt.answer`: `text`, `answers[].text` | `prompt.answer` | `promptId` |
 | `prompt.settled.preview` | `prompt.settled` | `promptId` |
 | `agent.event.text` / `preview` / `detail` | `agent.event` | — (cadena vacía) |
@@ -73,7 +73,7 @@ sigue recibiendo y enviando texto en claro.
 
 | Mensaje | Campos |
 |---|---|
-| `prompt.open` | `title`, `message`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` |
+| `prompt.open` | `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` |
 | `prompt.open.sealedFor` | dispositivo destinatario del contenido sellado (la clave es del par máquina ⇄ dispositivo) |
 | push del prompt (cuerpo por dispositivo) | el objeto sellado completo (`push[]`) |
 | `user.message` | `text` |

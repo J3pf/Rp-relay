@@ -1,0 +1,10 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions",
+	"id": "01J0000000000000000000GS10",
+	"d": {
+		"machineId": "m-devbox",
+		"action": "undo",
+		"sessionId": "sess-closed-1"
+	}
+}

@@ -1,0 +1,15 @@
+{
+	"v": 1,
+	"t": "agent.control.result",
+	"id": "01JA0000000000000000000P56",
+	"ts": 1760342400000,
+	"d": {
+		"reqId": "01JA0000000000000000000P53",
+		"ok": true,
+		"action": "save_profile",
+		"profileSave": {
+			"profile": "fast-local",
+			"status": "force_overwritten"
+		}
+	}
+}

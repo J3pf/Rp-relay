@@ -2,12 +2,14 @@ import {
 	type AgentEvent,
 	type AgentHello,
 	type AgentSnapshot,
+	type AgentSubagentSummary,
 	type ArchivedAgentSummary,
 	CloseCode,
 	CommEvent,
 	envelope,
 	isDroppableEvent,
 	isPersistedEvent,
+	MAX_PREVIEW_CHARS,
 	truncatePreview,
 } from "@j3pf/rp-protocol";
 import { TypeCompiler } from "@sinclair/typebox/compiler";
@@ -20,6 +22,10 @@ import type { AgentConn } from "../ws/conn.js";
 import { commMayMatchAgent, resolvePeerAgentId, resolvePeerAgentIdFromReply } from "./peerResolution.js";
 
 const MAX_DEVICE_DIRECTORY_ENTRIES = 64;
+const MAX_SUBAGENT_TRACKED_AGENTS = 2_000;
+const MAX_SUBAGENTS_PER_AGENT = 50;
+const MAX_SUBAGENT_SUMMARIES = 5;
+const ACTIVE_SUBAGENT_STATUSES = new Set(["running", "waiting", "waiting_input"]);
 
 const UNRESOLVED_COMM_LIMIT = 500;
 const ACTIVITY_TOUCH_THROTTLE_MS = 15_000;
@@ -84,9 +90,61 @@ const modelOf = (m: any): string | null => {
 	return m.id ?? null;
 };
 
+function normalizeLastError(raw: unknown): string | null {
+	let text: string | null = null;
+	if (typeof raw === "string") {
+		text = raw;
+	} else if (raw && typeof raw === "object") {
+		const obj = raw as { message?: unknown; error?: unknown; detail?: unknown; text?: unknown };
+		const candidate = obj.message ?? obj.error ?? obj.detail ?? obj.text;
+		if (typeof candidate === "string") text = candidate;
+	}
+	if (!text) return null;
+	const flat = text.replace(/\s+/g, " ").trim();
+	if (!flat) return null;
+	return truncatePreview(flat, MAX_PREVIEW_CHARS);
+}
+
+function normalizeSubagentSummary(
+	raw: Record<string, unknown>,
+	prev?: AgentSubagentSummary,
+	redacted = false,
+): AgentSubagentSummary | null {
+	if (typeof raw.taskId !== "string" || raw.taskId.trim().length === 0) return null;
+	if (typeof raw.agent !== "string" || raw.agent.trim().length === 0) return null;
+	if (typeof raw.status !== "string" || raw.status.trim().length === 0) return null;
+	const taskId = raw.taskId.trim().slice(0, 128);
+	const agent = raw.agent.trim().slice(0, 200);
+	const status = raw.status.trim().slice(0, 32);
+	const rawLabel =
+		typeof raw.label === "string" ? raw.label.trim().slice(0, 200) : raw.label === null ? null : undefined;
+	const label = redacted ? undefined : rawLabel !== undefined ? rawLabel : prev?.label;
+	const startedAt =
+		typeof raw.startedAt === "number" && Number.isFinite(raw.startedAt)
+			? raw.startedAt
+			: raw.startedAt === null
+				? null
+				: prev?.startedAt;
+	const endedAt =
+		typeof raw.endedAt === "number" && Number.isFinite(raw.endedAt)
+			? raw.endedAt
+			: raw.endedAt === null
+				? null
+				: prev?.endedAt;
+	return {
+		taskId,
+		agent,
+		status,
+		...(label !== undefined && label !== null && label.length > 0 ? { label } : {}),
+		...(startedAt !== undefined && startedAt !== null ? { startedAt } : {}),
+		...(endedAt !== undefined && endedAt !== null ? { endedAt } : {}),
+	};
+}
+
 export class AgentService {
 	private graceTimers = new Map<string, NodeJS.Timeout>();
 	private lastSeqWriteAt = new WeakMap<AgentConn, number>();
+	private subagents = new Map<string, { epoch: string; items: Map<string, AgentSubagentSummary> }>();
 
 	constructor(private c: () => Ctx) {}
 
@@ -106,8 +164,15 @@ export class AgentService {
 		repos.machines.touch(machine.id, now);
 		const prev = hub.registerAgent(conn as AgentConn & { agentId: string });
 		if (prev) this.c().messages.onAgentDisconnected(h.agentId);
-		if (epochChanged) mesh.clearAgent(h.agentId);
-		else mesh.clearNodeMeta(h.agentId);
+		if (epochChanged) {
+			mesh.clearAgent(h.agentId);
+			this.subagents.delete(h.agentId);
+		} else {
+			mesh.clearNodeMeta(h.agentId);
+		}
+		if (Array.isArray(h.subagents)) {
+			this.seedSubagents(h.agentId, h.epoch, h.subagents, row.redacted === 1);
+		}
 		mesh.invalidate();
 
 		const openPromptIds = new Set((h.openPrompts ?? []).map((p) => p.promptId));
@@ -159,7 +224,11 @@ export class AgentService {
 		const { repos, hub, publisher, mesh, history } = this.c();
 		if (!conn.agentId || hub.agents.get(conn.agentId) !== conn) return;
 		if (s.epoch !== conn.epoch) this.switchEpoch(conn, s.epoch);
-		repos.events.putSnapshot(conn.agentId, s.epoch, s.seq, { entries: s.entries, truncated: s.truncated ?? false });
+		repos.events.putSnapshot(conn.agentId, s.epoch, s.seq, {
+			entries: s.entries,
+			truncated: s.truncated ?? false,
+			...(s.historyBefore ? { historyBefore: s.historyBefore } : {}),
+		});
 		conn.lastSeq = Math.max(conn.lastSeq, s.seq);
 		repos.agents.setSeq(conn.agentId, s.seq);
 		const redacted = repos.agents.get(conn.agentId)?.redacted === 1;
@@ -241,8 +310,101 @@ export class AgentService {
 		const { repos, mesh } = this.c();
 		repos.agents.resetEpoch(conn.agentId, epoch);
 		mesh.clearAgent(conn.agentId);
+		this.subagents.delete(conn.agentId);
 		conn.epoch = epoch;
 		conn.lastSeq = 0;
+	}
+
+	private seedSubagents(agentId: string, epoch: string, items: AgentSubagentSummary[], redacted: boolean): void {
+		const map = new Map<string, AgentSubagentSummary>();
+		for (const raw of items) {
+			const normalized = normalizeSubagentSummary(raw, undefined, redacted);
+			if (!normalized) continue;
+			map.delete(normalized.taskId);
+			map.set(normalized.taskId, normalized);
+			if (map.size >= MAX_SUBAGENTS_PER_AGENT) break;
+		}
+		this.subagents.delete(agentId);
+		this.subagents.set(agentId, { epoch, items: map });
+		while (this.subagents.size > MAX_SUBAGENT_TRACKED_AGENTS) {
+			const oldest = this.subagents.keys().next().value;
+			if (oldest === undefined) break;
+			this.subagents.delete(oldest);
+		}
+	}
+
+	private upsertSubagent(agentId: string, epoch: string, raw: EventPayload, redacted: boolean): boolean {
+		let bucket = this.subagents.get(agentId);
+		if (!bucket || bucket.epoch !== epoch) {
+			bucket = { epoch, items: new Map() };
+		}
+		const prev = typeof raw.taskId === "string" ? bucket.items.get(raw.taskId.trim()) : undefined;
+		const normalized = normalizeSubagentSummary(raw, prev, redacted);
+		if (!normalized) return false;
+		bucket.items.delete(normalized.taskId);
+		bucket.items.set(normalized.taskId, normalized);
+		if (bucket.items.size > MAX_SUBAGENTS_PER_AGENT) {
+			let evictKey: string | undefined;
+			for (const [taskId, item] of bucket.items) {
+				if (!ACTIVE_SUBAGENT_STATUSES.has(item.status)) {
+					evictKey = taskId;
+					break;
+				}
+			}
+			evictKey ??= bucket.items.keys().next().value;
+			if (evictKey !== undefined) bucket.items.delete(evictKey);
+		}
+		this.subagents.delete(agentId);
+		this.subagents.set(agentId, bucket);
+		while (this.subagents.size > MAX_SUBAGENT_TRACKED_AGENTS) {
+			const oldest = this.subagents.keys().next().value;
+			if (oldest === undefined) break;
+			this.subagents.delete(oldest);
+		}
+		return true;
+	}
+
+	/** Returns up to 5 active/recent subagent summaries for an agent, hydrating lazily from persisted events if needed. */
+	subagentSummaries(agentId: string, epoch: string, redacted: boolean): AgentSubagentSummary[] {
+		let bucket = this.subagents.get(agentId);
+		if (!bucket || bucket.epoch !== epoch) {
+			const { repos } = this.c();
+			const map = new Map<string, AgentSubagentSummary>();
+			for (const ev of repos.events.listByTypes(agentId, epoch, ["subagent_update"], 200)) {
+				try {
+					const payload = JSON.parse(ev.payload) as EventPayload;
+					if (payload.type !== "subagent_update") continue;
+					const prev = typeof payload.taskId === "string" ? map.get(payload.taskId.trim()) : undefined;
+					const normalized = normalizeSubagentSummary(payload, prev, false);
+					if (!normalized) continue;
+					map.delete(normalized.taskId);
+					map.set(normalized.taskId, normalized);
+				} catch {
+					// ignore malformed persisted event
+				}
+			}
+			bucket = { epoch, items: map };
+			this.subagents.delete(agentId);
+			this.subagents.set(agentId, bucket);
+			while (this.subagents.size > MAX_SUBAGENT_TRACKED_AGENTS) {
+				const oldest = this.subagents.keys().next().value;
+				if (oldest === undefined) break;
+				this.subagents.delete(oldest);
+			}
+		}
+		if (bucket.items.size === 0) return [];
+		const ordered = [...bucket.items.values()].reverse();
+		const active: AgentSubagentSummary[] = [];
+		const failed: AgentSubagentSummary[] = [];
+		const rest: AgentSubagentSummary[] = [];
+		for (const item of ordered) {
+			if (ACTIVE_SUBAGENT_STATUSES.has(item.status)) active.push(item);
+			else if (item.status === "error") failed.push(item);
+			else rest.push(item);
+		}
+		const picked = [...active, ...failed, ...rest].slice(0, MAX_SUBAGENT_SUMMARIES);
+		if (!redacted) return picked;
+		return picked.map(({ label: _label, ...safe }) => safe);
 	}
 
 	private resolveCommPeer(agentId: string, machineId: string, comm: CommEvent, allAgents: AgentRow[]): string | null {
@@ -298,7 +460,13 @@ export class AgentService {
 		});
 	}
 
-	private applyEventProjection(conn: AgentConn, agentId: string, seq: number, e: EventPayload): EventProjectionOutcome {
+	private applyEventProjection(
+		conn: AgentConn,
+		agentId: string,
+		epoch: string,
+		seq: number,
+		e: EventPayload,
+	): EventProjectionOutcome {
 		const { repos } = this.c();
 		let agentChanged = false;
 		let storedComm: CommRow | undefined;
@@ -306,6 +474,39 @@ export class AgentService {
 			case "comm":
 				storedComm = this.persistCommEvent(conn, agentId, seq, e);
 				break;
+			case "agent_start": {
+				const row = repos.agents.get(agentId);
+				if (row && row.last_error !== null) {
+					repos.agents.setLastError(agentId, null);
+					agentChanged = true;
+				}
+				break;
+			}
+			case "agent_settled": {
+				if (!e.aborted) {
+					repos.agents.setLastDoneSeq(agentId, seq);
+					agentChanged = true;
+				}
+				break;
+			}
+			case "error": {
+				const row = repos.agents.get(agentId);
+				if (row && row.redacted !== 1) {
+					const errText = normalizeLastError(e.error ?? e.message ?? e.detail ?? e.text);
+					if (errText && errText !== row.last_error) {
+						repos.agents.setLastError(agentId, errText);
+						agentChanged = true;
+					}
+				}
+				break;
+			}
+			case "subagent_update": {
+				const redacted = repos.agents.get(agentId)?.redacted === 1;
+				if (this.upsertSubagent(agentId, epoch, e, redacted)) {
+					agentChanged = true;
+				}
+				break;
+			}
 			case "message_end": {
 				const pv = previewOf(e);
 				if (pv && repos.agents.get(agentId)?.redacted !== 1) {
@@ -405,7 +606,7 @@ export class AgentService {
 					repos.agents.setSeq(agentId, ev.seq);
 				}
 			}
-			outcome = this.applyEventProjection(conn, agentId, ev.seq, e);
+			outcome = this.applyEventProjection(conn, agentId, ev.epoch, ev.seq, e);
 			if (shouldTouch) {
 				conn.lastTouchAt = now;
 				repos.agents.touch(agentId, now);
@@ -423,8 +624,22 @@ export class AgentService {
 	onStatus(conn: AgentConn, d: { status: string; detail?: string | null }): void {
 		const { repos, hub, dispatcher, publisher, mesh } = this.c();
 		if (!conn.agentId || hub.agents.get(conn.agentId) !== conn) return;
-		const prev = repos.agents.get(conn.agentId)?.status;
+		const row = repos.agents.get(conn.agentId);
+		const prev = row?.status;
 		repos.agents.setStatus(conn.agentId, d.status, d.detail ?? null);
+		if (d.status === "error") {
+			if (row?.redacted !== 1) {
+				const errText = normalizeLastError(d.detail);
+				if (errText) repos.agents.setLastError(conn.agentId, errText);
+			} else if (row.last_error !== null) {
+				repos.agents.setLastError(conn.agentId, null);
+			}
+		} else if (d.status === "working") {
+			if (row?.last_error !== null) repos.agents.setLastError(conn.agentId, null);
+		} else if (d.status === "done") {
+			const doneSeq = Math.max(row?.last_seq ?? 0, conn.lastSeq);
+			repos.agents.setLastDoneSeq(conn.agentId, doneSeq);
+		}
 		mesh.invalidate();
 		if (d.status === "error" && prev !== "error") dispatcher.agentError(conn.agentId, d.detail ?? null);
 		publisher.agent(conn.agentId);
@@ -556,6 +771,7 @@ export class AgentService {
 		hub.clearAgentSubscribers(agentId);
 		repos.agents.delete(agentId);
 		messages.forget(agentId);
+		this.subagents.delete(agentId);
 		mesh.clearAgent(agentId);
 		mesh.invalidate();
 	}
@@ -571,6 +787,7 @@ export class AgentService {
 		}
 		hub.clearAgentSubscribers(agentId);
 		messages.forget(agentId);
+		this.subagents.delete(agentId);
 		this.clearGrace(agentId);
 		prompts.cancelOpenOfAgent(agentId, ["open", "answered"]);
 		mesh.clearAgent(agentId);
@@ -619,5 +836,6 @@ export class AgentService {
 	dispose(): void {
 		for (const t of this.graceTimers.values()) clearTimeout(t);
 		this.graceTimers.clear();
+		this.subagents.clear();
 	}
 }

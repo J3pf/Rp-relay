@@ -1,4 +1,4 @@
-import type { AgentHello } from "@j3pf/rp-protocol";
+import { type AgentHello, truncatePreview } from "@j3pf/rp-protocol";
 import { type DB, stmt } from "../index.js";
 
 export interface AgentRow {
@@ -32,6 +32,8 @@ export interface AgentRow {
 	transport: string | null;
 	last_seq: number;
 	last_preview: string | null;
+	last_error: string | null;
+	last_done_seq: number | null;
 	first_seen_at: number;
 	last_seen_at: number;
 	archived_at: number | null;
@@ -91,6 +93,10 @@ export class AgentsRepo {
 	): { row: AgentRow; epochChanged: boolean; previousSeq: number } {
 		const prev = this.get(h.agentId);
 		const epochChanged = !prev || prev.epoch !== h.epoch;
+		const helloLastError =
+			!h.redacted && h.status === "error" && typeof h.lastError === "string" && h.lastError.trim().length > 0
+				? truncatePreview(h.lastError.replace(/\s+/g, " ").trim())
+				: null;
 		const params = {
 			id: h.agentId,
 			machine_id: machineId,
@@ -112,6 +118,7 @@ export class AgentsRepo {
 			model: h.model ? `${h.model.provider}/${h.model.id}` : null,
 			thinking: h.thinking ?? null,
 			status: h.status,
+			hello_last_error: helloLastError,
 			pid: h.host.pid ?? null,
 			pi_version: h.pi.version,
 			plugin_version: h.plugin.version,
@@ -126,12 +133,12 @@ export class AgentsRepo {
 				`INSERT INTO agents(
 					id, machine_id, kind, instance, epoch, session_id, session_name, session_file,
 					launcher, herdr, gentle, gentle_mode, redacted, spawn_id, cwd, git_branch,
-					git_dirty, model, thinking, status, pid, pi_version, plugin_version, features,
+					git_dirty, model, thinking, status, last_error, pid, pi_version, plugin_version, features,
 					transport, online, last_seq, first_seen_at, last_seen_at
 				) VALUES (
 					@id, @machine_id, @kind, @instance, @epoch, @session_id, @session_name, @session_file,
 					@launcher, @herdr, @gentle, @gentle_mode, @redacted, @spawn_id, @cwd, @git_branch,
-					@git_dirty, @model, @thinking, @status, @pid, @pi_version, @plugin_version, @features,
+					@git_dirty, @model, @thinking, @status, @hello_last_error, @pid, @pi_version, @plugin_version, @features,
 					@transport, 1, 0, @now, @now
 				)`,
 			).run(params);
@@ -149,6 +156,14 @@ export class AgentsRepo {
 					features=@features, transport=@transport, online=1, archived_at=NULL,
 					statuses=CASE WHEN @epoch_changed THEN NULL ELSE statuses END,
 					last_preview=CASE WHEN @epoch_changed THEN NULL ELSE last_preview END,
+					last_error=CASE
+						WHEN @redacted = 1 THEN NULL
+						WHEN @hello_last_error IS NOT NULL THEN @hello_last_error
+						WHEN @epoch_changed THEN NULL
+						WHEN @status = 'working' THEN NULL
+						ELSE last_error
+					END,
+					last_done_seq=CASE WHEN @epoch_changed THEN NULL ELSE last_done_seq END,
 					last_seq=CASE WHEN @epoch_changed THEN 0 ELSE last_seq END,
 					last_seen_at=CASE WHEN @epoch_changed THEN @now ELSE last_seen_at END
 				WHERE id=@id`,
@@ -171,6 +186,16 @@ export class AgentsRepo {
 	}
 	setPreview(id: string, preview: string): void {
 		stmt(this.db, "UPDATE agents SET last_preview=? WHERE id=?").run(preview, id);
+	}
+	setLastError(id: string, lastError: string | null): void {
+		stmt(this.db, "UPDATE agents SET last_error=? WHERE id=?").run(lastError, id);
+	}
+	setLastDoneSeq(id: string, seq: number | null): void {
+		if (seq === null) {
+			stmt(this.db, "UPDATE agents SET last_done_seq=NULL WHERE id=?").run(id);
+			return;
+		}
+		stmt(this.db, "UPDATE agents SET last_done_seq=MAX(COALESCE(last_done_seq, 0), ?) WHERE id=?").run(seq, id);
 	}
 	setStatus(id: string, status: string, detail: string | null): void {
 		stmt(this.db, "UPDATE agents SET status=?, status_detail=? WHERE id=?").run(status, detail, id);
@@ -208,7 +233,10 @@ export class AgentsRepo {
 		return this.archiveTx(id, now);
 	}
 	resetEpoch(id: string, epoch: string): void {
-		stmt(this.db, "UPDATE agents SET epoch=?, last_seq=0, statuses=NULL, last_preview=NULL WHERE id=?").run(epoch, id);
+		stmt(
+			this.db,
+			"UPDATE agents SET epoch=?, last_seq=0, statuses=NULL, last_preview=NULL, last_error=NULL, last_done_seq=NULL WHERE id=?",
+		).run(epoch, id);
 	}
 	delete(id: string): void {
 		this.deleteTx ??= this.db.transaction((agentId: string) => {

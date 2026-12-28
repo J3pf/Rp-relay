@@ -1,0 +1,50 @@
+{
+	"v": 1,
+	"t": "agent.control.result",
+	"id": "01JA0000000000000000000P54",
+	"ts": 1760342400000,
+	"d": {
+		"reqId": "01JA0000000000000000000P53",
+		"ok": true,
+		"action": "get_profile_editor",
+		"profileEditor": {
+			"canEdit": true,
+			"profiles": {
+				"default": { "default": { "model": "anthropic/claude-opus-4-5", "thinking": "high" } },
+				"fast-local": { "default": { "model": "anthropic/claude-sonnet-4-5", "thinking": "medium" } }
+			},
+			"workflow": { "controlledEngineering": true },
+			"active": "fast-local",
+			"binding": {
+				"session": "fast-local",
+				"default": "default",
+				"repo": null,
+				"effective": "fast-local",
+				"source": "session"
+			},
+			"agentDefinitions": [
+				{
+					"name": "explorer",
+					"role": "read-only mapper",
+					"job": "Explore",
+					"defaultModel": "google/gemini-2.5-flash",
+					"defaultThinking": "low"
+				}
+			],
+			"models": [
+				{
+					"provider": "anthropic",
+					"id": "claude-sonnet-4-5",
+					"name": "Claude Sonnet 4.5",
+					"reasoning": true,
+					"thinkingLevelMap": {
+						"low": "low",
+						"medium": "medium",
+						"high": "high"
+					}
+				}
+			],
+			"revision": "rev-42"
+		}
+	}
+}

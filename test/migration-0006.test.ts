@@ -98,9 +98,14 @@ describe("migration 0006_apns_push", () => {
 
 		for (const table of PRESERVED_TABLES) {
 			const rowsAfter = db.prepare(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
-			// Columnas nulables añadidas por migraciones posteriores (0006 aquí, 0010 en el camino completo):
-			// se excluyen de la comparación porque su valor es nulo por definición, y se verifican aparte.
-			const added = table === "devices" ? ["apns_token", "apns_env", "pubkey"] : ["pubkey"];
+			// Nullable columns added by later migrations (0006 here, 0010 pubkey, 0011 agent triage metadata):
+			// excluded from strict equality because they default to NULL and are verified separately.
+			const added =
+				table === "devices"
+					? ["apns_token", "apns_env", "pubkey"]
+					: table === "agents"
+						? ["last_error", "last_done_seq"]
+						: ["pubkey"];
 			for (const row of rowsAfter) for (const column of added) expect(row[column] ?? null).toBeNull();
 			expect(
 				rowsAfter.map((row) => Object.fromEntries(Object.entries(row).filter(([key]) => !added.includes(key)))),

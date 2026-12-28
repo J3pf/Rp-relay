@@ -87,8 +87,10 @@ describe("migration 0005_agent_archive", () => {
 		expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual([]);
 
 		const rowAfter = db.prepare("SELECT * FROM agents WHERE id='m-1:a-1'").get() as Record<string, unknown>;
-		const { archived_at: archivedAt, ...existingFields } = rowAfter;
+		const { archived_at: archivedAt, last_error: lastError, last_done_seq: lastDoneSeq, ...existingFields } = rowAfter;
 		expect(archivedAt).toBeNull();
+		expect(lastError ?? null).toBeNull();
+		expect(lastDoneSeq ?? null).toBeNull();
 		expect(existingFields).toEqual(rowBefore);
 		for (const table of PRESERVED_TABLES) {
 			expect((db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n).toBe(countsBefore[table]);

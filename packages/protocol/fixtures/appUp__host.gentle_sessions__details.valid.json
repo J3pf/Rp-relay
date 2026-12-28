@@ -1,0 +1,11 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions",
+	"id": "01J0000000000000000000GS11",
+	"d": {
+		"machineId": "m-devbox",
+		"action": "details",
+		"sessionId": "sess-sleeping-1",
+		"subagentId": "sub-1"
+	}
+}

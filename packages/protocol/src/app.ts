@@ -2,6 +2,7 @@ import { type Static, Type } from "@sinclair/typebox";
 import { AgentControlPayload } from "./agent.js";
 import {
 	AgentStatus,
+	AgentSubagentSummary,
 	Answer,
 	Entry,
 	Id,
@@ -66,6 +67,10 @@ export const AgentSummary = Type.Object({
 	contextPercent: OptNullable(Type.Integer({ minimum: 0, maximum: 100 })),
 	devPorts: Type.Optional(Type.Array(DevPort, { maxItems: 16 })),
 	progress: OptNullable(Type.Integer({ minimum: 0, maximum: 100 })),
+	lastError: OptNullable(Type.String({ maxLength: MAX_PREVIEW_CHARS })),
+	lastSeq: OptNullable(Type.Integer({ minimum: 0 })),
+	lastDoneSeq: OptNullable(Type.Integer({ minimum: 0 })),
+	subagentSummaries: Type.Optional(Type.Array(AgentSubagentSummary, { maxItems: 5 })),
 	caps: Type.Optional(Caps),
 });
 export type AgentSummary = Static<typeof AgentSummary>;
@@ -105,6 +110,7 @@ export const AgentHistoryOlder = Type.Object({
 	epoch: OptNullable(Type.String()),
 	beforeSeq: OptNullable(Type.Integer({ minimum: 1 })),
 	beforeEntryIndex: OptNullable(Type.Integer({ minimum: 0 })),
+	beforeCursor: OptNullable(Type.String({ minLength: 1, maxLength: 256 })),
 	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
 });
 export type AgentHistoryOlder = Static<typeof AgentHistoryOlder>;
@@ -147,6 +153,8 @@ export const AgentHistory = Type.Object({
 	hasMoreOlder: Type.Optional(Type.Boolean()),
 	oldestSeq: OptNullable(Type.Integer({ minimum: 1 })),
 	oldestEntryIndex: OptNullable(Type.Integer({ minimum: 0 })),
+	hasEarlierHistory: Type.Optional(Type.Boolean()),
+	historyBefore: OptNullable(Type.String({ minLength: 1, maxLength: 256 })),
 });
 export const AgentHistoryPage = Type.Object({
 	agentId: Id,
@@ -156,6 +164,8 @@ export const AgentHistoryPage = Type.Object({
 	hasMoreOlder: Type.Boolean(),
 	oldestSeq: OptNullable(Type.Integer({ minimum: 1 })),
 	oldestEntryIndex: OptNullable(Type.Integer({ minimum: 0 })),
+	hasEarlierHistory: Type.Optional(Type.Boolean()),
+	historyBefore: OptNullable(Type.String({ minLength: 1, maxLength: 256 })),
 });
 export type AgentHistoryPage = Static<typeof AgentHistoryPage>;
 export const MachinesUpdate = Type.Object({

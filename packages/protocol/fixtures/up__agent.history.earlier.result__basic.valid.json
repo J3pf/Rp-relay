@@ -1,0 +1,19 @@
+{
+	"v": 1,
+	"t": "agent.history.earlier.result",
+	"id": "01JA0000000000000000000H05",
+	"ts": 1760342400000,
+	"d": {
+		"reqId": "01JA0000000000000000000H04",
+		"entries": [
+			{
+				"eid": "entry-0000",
+				"kind": "assistant",
+				"at": 1760341900000,
+				"msg": { "role": "assistant", "content": [{ "type": "text", "text": "Pre-compaction reply" }] }
+			}
+		],
+		"historyBefore": "entry-0000",
+		"hasMore": true
+	}
+}

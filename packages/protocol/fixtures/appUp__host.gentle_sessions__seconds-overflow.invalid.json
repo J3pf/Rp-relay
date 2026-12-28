@@ -1,0 +1,10 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions",
+	"id": "01J0000000000000000000GS13",
+	"d": {
+		"machineId": "m-devbox",
+		"action": "set_close_asleep",
+		"seconds": 700000
+	}
+}

@@ -9,7 +9,7 @@ import type {
 	PromptOpen,
 	PromptSealedView,
 } from "@j3pf/rp-protocol";
-import { CAP_ENC, carriesSealedText } from "@j3pf/rp-protocol";
+import { CAP_ENC, carriesSealedText, truncatePreview } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
 import type { AgentRow, MachineRow, PromptRow } from "../db/repos/index.js";
 import { agentDisplayName, basename, disambiguateAgentNames } from "./agentNames.js";
@@ -133,7 +133,7 @@ export class Summaries {
 	}
 
 	agent(a: AgentRow, machine?: MachineRow, openByAgent?: Map<string, number>): AgentSummary {
-		const { repos, hub } = this.c();
+		const { repos, hub, agents } = this.c();
 		const m = machine ?? repos.machines.get(a.machine_id)!;
 		const open = openByAgent ? (openByAgent.get(a.id) ?? 0) : repos.prompts.countOpenForAgent(a.id);
 		const gitBranch =
@@ -145,6 +145,10 @@ export class Summaries {
 		const ctxUsage = extractContextFromRow(statuses, herdr);
 		const devPorts = online && a.redacted !== 1 ? parseDevPortsSpec(statuses?.["rp:ports"]) : [];
 		const progress = online ? parseProgressSpec(statuses?.["rp:progress"]) : null;
+		const lastError = a.redacted === 1 || !a.last_error ? null : truncatePreview(a.last_error);
+		const lastSeq = Math.max(a.last_seq, liveConn?.lastSeq ?? 0);
+		const lastDoneSeq = a.last_done_seq ?? null;
+		const subagentSummaries = agents.subagentSummaries(a.id, a.epoch, a.redacted === 1);
 		return {
 			agentId: a.id,
 			machineId: a.machine_id,
@@ -171,6 +175,10 @@ export class Summaries {
 			...(ctxUsage ?? {}),
 			...(devPorts.length > 0 ? { devPorts } : {}),
 			...(progress !== null ? { progress } : {}),
+			...(lastError !== null ? { lastError } : {}),
+			lastSeq,
+			...(lastDoneSeq !== null ? { lastDoneSeq } : {}),
+			...(subagentSummaries.length > 0 ? { subagentSummaries } : {}),
 		};
 	}
 
@@ -321,6 +329,7 @@ export function withoutSealedContent<T extends Record<string, unknown>>(p: T): T
 	delete copy.tool;
 	delete copy.placeholder;
 	delete copy.sealedFor;
+	delete copy.context;
 	return {
 		...copy,
 		title: typeof copy.agentLabel === "string" ? copy.agentLabel : "",
@@ -356,6 +365,8 @@ export function projectPromptForViewer(
 				};
 				if (match.message !== undefined) projected.message = match.message;
 				else delete projected.message;
+				if (match.context !== undefined) projected.context = match.context;
+				else delete projected.context;
 				if (match.options !== undefined) projected.options = match.options;
 				else delete projected.options;
 				if (match.questions !== undefined) projected.questions = match.questions;

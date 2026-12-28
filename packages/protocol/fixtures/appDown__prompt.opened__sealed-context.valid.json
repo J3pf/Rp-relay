@@ -1,0 +1,52 @@
+{
+	"v": 1,
+	"t": "prompt.opened",
+	"ts": 1760342400000,
+	"d": {
+		"promptId": "01JA0000000000000000000P20",
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"kind": "select",
+		"category": "question",
+		"sealedFor": "01JA0000000000000000000D01",
+		"title": {
+			"s": 1,
+			"k": "AbCdEfGhIjKlMnOpQrStUv",
+			"n": "0123456789-_abcd",
+			"c": "ciphertext-title-ctx-0123456789"
+		},
+		"message": null,
+		"context": {
+			"happening": {
+				"s": 1,
+				"k": "AbCdEfGhIjKlMnOpQrStUv",
+				"n": "0123456789-_abcf",
+				"c": "ciphertext-happening-0123456789"
+			},
+			"risk": {
+				"s": 1,
+				"k": "AbCdEfGhIjKlMnOpQrStUv",
+				"n": "0123456789-_abc1",
+				"c": "ciphertext-risk-0123456789"
+			},
+			"recommendation": null
+		},
+		"options": [
+			{
+				"id": "0",
+				"label": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abc4",
+					"c": "ciphertext-opt0-ctx-0123456789"
+				}
+			}
+		],
+		"allowFreeText": false,
+		"state": "open",
+		"createdAt": 1760342400000,
+		"machineId": "01JA0000000000000000000001",
+		"machineName": "Devbox",
+		"machineContext": "personal",
+		"agentLabel": "sess-1"
+	}
+}

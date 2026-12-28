@@ -1,0 +1,22 @@
+{
+	"v": 1,
+	"t": "agent.control",
+	"id": "01JA0000000000000000000P52",
+	"ts": 1760342400000,
+	"d": {
+		"reqId": "01JA0000000000000000000P53",
+		"deviceId": "01JA0000000000000000000D01",
+		"action": "save_profile",
+		"profile": "fast-local",
+		"profileDraft": {
+			"config": {
+				"default": { "model": "anthropic/claude-sonnet-4-5", "thinking": "medium" }
+			},
+			"orchestratorMode": "guided",
+			"controlledEngineering": false
+		},
+		"profileBase": {
+			"revision": "rev-42"
+		}
+	}
+}

@@ -1,0 +1,41 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions.result",
+	"id": "01J0000000000000000000GS14",
+	"d": {
+		"available": true,
+		"ok": true,
+		"action": "details",
+		"sessionId": "sess-sleeping-1",
+		"details": {
+			"asked": "Run the migration tests",
+			"said": "All 12 tests passed on SQLite",
+			"todo": {
+				"done": 3,
+				"doing": 0,
+				"blocked": 0,
+				"total": 3,
+				"now": null
+			},
+			"subagents": {
+				"shown": [
+					{
+						"id": "sub-1",
+						"name": "verify-db",
+						"agent": "verifier",
+						"state": "done",
+						"task": "Check migration 0011"
+					}
+				],
+				"more": 0
+			}
+		},
+		"closeAsleepSeconds": 7200,
+		"capabilities": {
+			"closeUndo": true,
+			"closeAsleep": true,
+			"holdsAsleep": true,
+			"restartIfIdle": true
+		}
+	}
+}

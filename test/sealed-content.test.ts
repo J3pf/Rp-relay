@@ -1,4 +1,4 @@
-import { generateIdentity, newMessageId } from "@j3pf/rp-protocol";
+import { carriesSealedText, generateIdentity, newMessageId } from "@j3pf/rp-protocol";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
 	api,
@@ -376,5 +376,136 @@ describe("contenido sellado: el relay transporta sin leer", () => {
 		agent.client.close();
 		appA.client.close();
 		appC.client.close();
+	});
+
+	it("proyecta PromptContext sellado por dispositivo en sealedViews, detecta carriesSealedText en context y lo elimina al redactar", async () => {
+		const devA = await pairDevice(t, "Móvil A ctx");
+		const devB = await pairDevice(t, "Móvil B ctx");
+		const devC = await pairDevice(t, "Móvil C sin enc1");
+		const machine = await pairMachine(t, "pc-ctx");
+		const agent = await connectAgent(t, machine, "ctx-sess", { caps: ["enc1"] });
+		const appA = await connectApp(t, devA, "foreground", ["enc1"]);
+		const appB = await connectApp(t, devB, "foreground", ["enc1"]);
+		const appC = await connectApp(t, devC, "foreground", []);
+
+		// carriesSealedText detects sealed fields inside context even when title is plaintext
+		expect(
+			carriesSealedText({
+				title: "plain title",
+				context: { risk: sealed("risk-only") },
+			}),
+		).toBe(true);
+		expect(
+			carriesSealedText({
+				title: "plain title",
+				context: { risk: "plain risk" },
+			}),
+		).toBe(false);
+
+		// 1) Multi-device sealedViews with per-device sealed context
+		const promptId = newMessageId();
+		const ctxA = {
+			happening: sealed("hap-a"),
+			done: sealed("done-a"),
+			risk: sealed("risk-a"),
+			recommendation: sealed("rec-a"),
+			ifUnanswered: sealed("unans-a"),
+		};
+		const ctxB = {
+			happening: sealed("hap-b"),
+			risk: sealed("risk-b"),
+		};
+
+		agent.client.send("prompt.open", {
+			...promptBody(agent.agentId),
+			promptId,
+			kind: "select",
+			category: "question",
+			title: "ctx-sess",
+			message: null,
+			options: [],
+			allowFreeText: false,
+			sealedViews: [
+				{
+					deviceId: devA.deviceId,
+					title: sealed("title-ctx-a"),
+					context: ctxA,
+					options: [{ id: "0", label: sealed("opt-ctx-a") }],
+				},
+				{
+					deviceId: devB.deviceId,
+					title: sealed("title-ctx-b"),
+					context: ctxB,
+					options: [{ id: "0", label: sealed("opt-ctx-b") }],
+				},
+			],
+		});
+
+		const gotA = (await appA.client.next("prompt.opened")).d as Record<string, unknown>;
+		const gotB = (await appB.client.next("prompt.opened")).d as Record<string, unknown>;
+		const gotC = (await appC.client.next("prompt.opened")).d as Record<string, unknown>;
+
+		expect(gotA.context).toEqual(ctxA);
+		expect(gotB.context).toEqual(ctxB);
+		expect(gotC.redacted).toBe(true);
+		expect(gotC.context).toBeUndefined();
+
+		// Reconnecting device A gets its projected context in app.welcome.openPrompts; devC gets redacted without context
+		appA.client.close();
+		appC.client.close();
+		const appA2 = await connectApp(t, devA, "foreground", ["enc1"]);
+		const appC2 = await connectApp(t, devC, "foreground", []);
+		const welcomeA = ((appA2.welcome.d as { openPrompts?: Array<Record<string, unknown>> }).openPrompts ?? []).find(
+			(p) => p.promptId === promptId,
+		);
+		const welcomeC = ((appC2.welcome.d as { openPrompts?: Array<Record<string, unknown>> }).openPrompts ?? []).find(
+			(p) => p.promptId === promptId,
+		);
+		expect(welcomeA?.context).toEqual(ctxA);
+		expect(welcomeC?.redacted).toBe(true);
+		expect(welcomeC?.context).toBeUndefined();
+
+		// 2) Single-viewer sealedFor prompt where ONLY context is sealed -> stripped for mismatched viewer
+		const promptId2 = newMessageId();
+		const onlyCtx = { recommendation: sealed("only-rec") };
+		agent.client.send("prompt.open", {
+			...promptBody(agent.agentId),
+			promptId: promptId2,
+			kind: "confirm",
+			category: "question",
+			sealedFor: devA.deviceId,
+			title: "Plain title",
+			context: onlyCtx,
+		});
+		const p2A = (await appA2.client.next((e) => e.t === "prompt.opened" && (e.d as any).promptId === promptId2))
+			.d as Record<string, unknown>;
+		const p2B = (await appB.client.next((e) => e.t === "prompt.opened" && (e.d as any).promptId === promptId2))
+			.d as Record<string, unknown>;
+		expect(p2A.context).toEqual(onlyCtx);
+		expect(p2B.redacted).toBe(true);
+		expect(p2B.context).toBeUndefined();
+
+		// 3) Redacted agent strips context even for matching enc1 viewer
+		const redactedAgent = await connectAgent(t, machine, "ctx-redacted", { caps: ["enc1"], redacted: true });
+		const promptId3 = newMessageId();
+		redactedAgent.client.send("prompt.open", {
+			...promptBody(redactedAgent.agentId),
+			promptId: promptId3,
+			kind: "confirm",
+			category: "question",
+			sealedFor: devA.deviceId,
+			title: sealed("redacted-title"),
+			context: { happening: sealed("secret-happening") },
+		});
+		const p3A = (await appA2.client.next((e) => e.t === "prompt.opened" && (e.d as any).promptId === promptId3))
+			.d as Record<string, unknown>;
+		expect(p3A.redacted).toBe(true);
+		expect(p3A.context).toBeUndefined();
+
+		agent.client.close();
+		redactedAgent.client.close();
+		appA2.client.close();
+		appB.client.close();
+		appC2.client.close();
 	});
 });

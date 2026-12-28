@@ -502,4 +502,135 @@ describe("rp-host (/ws/host)", () => {
 		host.close();
 		app.close();
 	});
+
+	it("routes HostGentleSessions v0.1.39+ actions, enriched list/details payloads, capabilities, and validates required params", async () => {
+		const dev = await pairDevice(t);
+		const m = await pairMachine(t);
+		const host = await connectHost(m);
+		const { client: app } = await connectApp(t, dev);
+
+		// 1) list returns enriched session items, closeAsleepSeconds, and capabilities
+		const listId = app.send("host.gentle_sessions", { machineId: m.machineId, action: "list" });
+		const listReq = await host.next("host.gentle_sessions");
+		expect(listReq.d).toEqual({ machineId: m.machineId, action: "list" });
+		host.send(
+			"host.gentle_sessions.result",
+			{
+				available: true,
+				ok: true,
+				action: "list",
+				sessions: [
+					{
+						id: "s-1",
+						title: "RemotePi",
+						cwd: "/work/RemotePi",
+						state: "idle",
+						closed: true,
+						failed: null,
+						todo: { done: 2, doing: 1, blocked: 0, total: 3, now: "Phase 4" },
+						question: { id: "q-1", method: "choose", title: "Pick option" },
+						subagents: {
+							shown: [{ id: "sub-1", name: "coder", agent: "coder", state: "running", task: "Edit host.ts" }],
+							more: 2,
+						},
+					},
+				],
+				closeAsleepSeconds: 7200,
+				capabilities: { closeUndo: true, closeAsleep: true, holdsAsleep: true, restartIfIdle: true },
+			},
+			{ re: listReq.id },
+		);
+		const listRes = await app.next((e) => e.re === listId);
+		expect((listRes.d as any).sessions[0].closed).toBe(true);
+		expect((listRes.d as any).closeAsleepSeconds).toBe(7200);
+		expect((listRes.d as any).capabilities.restartIfIdle).toBe(true);
+
+		// 2) undo, details (with subagentId), hold, restart_if_idle, get_close_asleep, set_close_asleep (including seconds=0)
+		const undoId = app.send("host.gentle_sessions", { machineId: m.machineId, action: "undo", sessionId: "s-1" });
+		const undoReq = await host.next("host.gentle_sessions");
+		expect(undoReq.d).toEqual({ machineId: m.machineId, action: "undo", sessionId: "s-1" });
+		host.send(
+			"host.gentle_sessions.result",
+			{ available: true, ok: true, action: "undo", sessionId: "s-1" },
+			{ re: undoReq.id },
+		);
+		expect((await app.next((e) => e.re === undoId)).d).toMatchObject({ ok: true, action: "undo" });
+
+		const detailsId = app.send("host.gentle_sessions", {
+			machineId: m.machineId,
+			action: "details",
+			sessionId: "s-1",
+			subagentId: "sub-1",
+		});
+		const detailsReq = await host.next("host.gentle_sessions");
+		expect(detailsReq.d).toEqual({
+			machineId: m.machineId,
+			action: "details",
+			sessionId: "s-1",
+			subagentId: "sub-1",
+		});
+		host.send(
+			"host.gentle_sessions.result",
+			{
+				available: true,
+				ok: true,
+				action: "details",
+				sessionId: "s-1",
+				details: { asked: "Check status", said: "All green" },
+			},
+			{ re: detailsReq.id },
+		);
+		expect(((await app.next((e) => e.re === detailsId)).d as any).details).toMatchObject({
+			asked: "Check status",
+			said: "All green",
+		});
+
+		const holdId = app.send("host.gentle_sessions", { machineId: m.machineId, action: "hold", sessionId: "s-1" });
+		const holdReq = await host.next("host.gentle_sessions");
+		expect(holdReq.d).toEqual({ machineId: m.machineId, action: "hold", sessionId: "s-1" });
+		host.send(
+			"host.gentle_sessions.result",
+			{ available: true, ok: true, action: "hold", sessionId: "s-1" },
+			{ re: holdReq.id },
+		);
+		expect((await app.next((e) => e.re === holdId)).d).toMatchObject({ ok: true, action: "hold" });
+
+		const restartId = app.send("host.gentle_sessions", {
+			machineId: m.machineId,
+			action: "restart_if_idle",
+			sessionId: "s-1",
+		});
+		const restartReq = await host.next("host.gentle_sessions");
+		expect(restartReq.d).toEqual({ machineId: m.machineId, action: "restart_if_idle", sessionId: "s-1" });
+		host.send(
+			"host.gentle_sessions.result",
+			{ available: true, ok: true, action: "restart_if_idle", sessionId: "s-1" },
+			{ re: restartReq.id },
+		);
+		expect((await app.next((e) => e.re === restartId)).d).toMatchObject({ ok: true, action: "restart_if_idle" });
+
+		const setCloseId = app.send("host.gentle_sessions", {
+			machineId: m.machineId,
+			action: "set_close_asleep",
+			seconds: 0,
+		});
+		const setCloseReq = await host.next("host.gentle_sessions");
+		expect(setCloseReq.d).toEqual({ machineId: m.machineId, action: "set_close_asleep", seconds: 0 });
+		host.send(
+			"host.gentle_sessions.result",
+			{ available: true, ok: true, action: "set_close_asleep", closeAsleepSeconds: 0 },
+			{ re: setCloseReq.id },
+		);
+		expect((await app.next((e) => e.re === setCloseId)).d).toMatchObject({ closeAsleepSeconds: 0 });
+
+		// 3) Validation rejects missing sessionId on undo and missing seconds on set_close_asleep
+		const badUndoId = app.send("host.gentle_sessions", { machineId: m.machineId, action: "undo" });
+		expect((await app.next((e) => e.re === badUndoId)).d).toMatchObject({ code: "bad_request" });
+
+		const badSetCloseId = app.send("host.gentle_sessions", { machineId: m.machineId, action: "set_close_asleep" });
+		expect((await app.next((e) => e.re === badSetCloseId)).d).toMatchObject({ code: "bad_request" });
+
+		host.close();
+		app.close();
+	});
 });

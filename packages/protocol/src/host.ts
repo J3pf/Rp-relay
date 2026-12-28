@@ -344,6 +344,12 @@ export const HostGentleSessionsAction = Type.Union([
 	Type.Literal("wake"),
 	Type.Literal("hibernate"),
 	Type.Literal("close"),
+	Type.Literal("undo"),
+	Type.Literal("details"),
+	Type.Literal("get_close_asleep"),
+	Type.Literal("set_close_asleep"),
+	Type.Literal("hold"),
+	Type.Literal("restart_if_idle"),
 ]);
 export type HostGentleSessionsAction = Static<typeof HostGentleSessionsAction>;
 
@@ -352,8 +358,43 @@ export const HostGentleSessions = Type.Object({
 	action: HostGentleSessionsAction,
 	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 	undoSeconds: Type.Optional(Type.Integer({ minimum: 1, maximum: 600 })),
+	seconds: Type.Optional(Type.Integer({ minimum: 0, maximum: 604_800 })),
+	subagentId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+	cwd: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+	resume: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
 });
 export type HostGentleSessions = Static<typeof HostGentleSessions>;
+
+export const HostGentleSessionTodo = Type.Object({
+	done: Type.Integer({ minimum: 0 }),
+	doing: Type.Integer({ minimum: 0 }),
+	blocked: Type.Integer({ minimum: 0 }),
+	total: Type.Integer({ minimum: 0 }),
+	now: OptNullable(Type.String({ maxLength: 256 })),
+});
+export type HostGentleSessionTodo = Static<typeof HostGentleSessionTodo>;
+
+export const HostGentleSessionQuestion = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	method: Type.String({ minLength: 1, maxLength: 64 }),
+	title: Type.String({ maxLength: 256 }),
+});
+export type HostGentleSessionQuestion = Static<typeof HostGentleSessionQuestion>;
+
+export const HostGentleSessionSubagent = Type.Object({
+	id: Type.String({ minLength: 1, maxLength: 128 }),
+	name: Type.String({ maxLength: 128 }),
+	agent: Type.String({ maxLength: 128 }),
+	state: Type.String({ maxLength: 32 }),
+	task: OptNullable(Type.String({ maxLength: 256 })),
+});
+export type HostGentleSessionSubagent = Static<typeof HostGentleSessionSubagent>;
+
+export const HostGentleSessionSubagents = Type.Object({
+	shown: Type.Array(HostGentleSessionSubagent, { maxItems: 20 }),
+	more: Type.Integer({ minimum: 0 }),
+});
+export type HostGentleSessionSubagents = Static<typeof HostGentleSessionSubagents>;
 
 export const HostGentleSessionItem = Type.Object({
 	id: Type.String({ minLength: 1, maxLength: 256 }),
@@ -364,9 +405,35 @@ export const HostGentleSessionItem = Type.Object({
 	error: OptNullable(Type.String({ maxLength: 500 })),
 	hibernated: Type.Optional(Type.Boolean()),
 	restored: Type.Optional(Type.Boolean()),
+	closed: Type.Optional(Type.Boolean()),
+	failed: OptNullable(Type.String({ maxLength: 500 })),
+	todo: OptNullable(HostGentleSessionTodo),
+	question: OptNullable(HostGentleSessionQuestion),
+	subagents: OptNullable(HostGentleSessionSubagents),
 	sessionFile: OptNullable(Type.String({ maxLength: 1024 })),
 });
 export type HostGentleSessionItem = Static<typeof HostGentleSessionItem>;
+
+export const HostGentleSessionDetails = Type.Object({
+	asked: OptNullable(Type.String({ maxLength: 4000 })),
+	did: OptNullable(Type.Unknown()),
+	said: OptNullable(Type.String({ maxLength: 8000 })),
+	context: OptNullable(Type.Unknown()),
+	todo: OptNullable(HostGentleSessionTodo),
+	subagents: OptNullable(HostGentleSessionSubagents),
+	question: OptNullable(HostGentleSessionQuestion),
+	dialog: OptNullable(Type.Unknown()),
+	subagent: OptNullable(Type.Unknown()),
+});
+export type HostGentleSessionDetails = Static<typeof HostGentleSessionDetails>;
+
+export const HostGentleSessionsCapabilities = Type.Object({
+	closeUndo: Type.Optional(Type.Boolean()),
+	closeAsleep: Type.Optional(Type.Boolean()),
+	holdsAsleep: Type.Optional(Type.Boolean()),
+	restartIfIdle: Type.Optional(Type.Boolean()),
+});
+export type HostGentleSessionsCapabilities = Static<typeof HostGentleSessionsCapabilities>;
 
 export const HostGentleSessionsResult = Type.Object({
 	available: Type.Boolean(),
@@ -374,6 +441,9 @@ export const HostGentleSessionsResult = Type.Object({
 	action: HostGentleSessionsAction,
 	sessions: Type.Optional(Type.Array(HostGentleSessionItem, { maxItems: 200 })),
 	sessionId: Type.Optional(Type.String({ maxLength: 256 })),
+	details: OptNullable(HostGentleSessionDetails),
+	closeAsleepSeconds: OptNullable(Type.Integer({ minimum: 0, maximum: 604_800 })),
+	capabilities: Type.Optional(HostGentleSessionsCapabilities),
 	error: Type.Optional(Type.String({ maxLength: 500 })),
 });
 export type HostGentleSessionsResult = Static<typeof HostGentleSessionsResult>;

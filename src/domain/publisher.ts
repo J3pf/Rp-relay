@@ -46,7 +46,16 @@ export class Publisher {
 		// el canal directo separa transiciones críticas (inmediatas) de progreso cosmético (coalescido y suprimido con pantalla apagada)
 		const directSummary = toDirectAgentSummary(s);
 
-		const criticalSig = JSON.stringify([s.status, s.online, s.openPromptCount, s.redacted, s.sessionName, s.kind]);
+		const criticalSig = JSON.stringify([
+			s.status,
+			s.online,
+			s.openPromptCount,
+			s.redacted,
+			s.sessionName,
+			s.kind,
+			s.lastError ?? null,
+			s.lastDoneSeq ?? null,
+		]);
 		const cosmeticSig = JSON.stringify([
 			s.activeTask ?? null,
 			directSummary.lastMessagePreview,
@@ -55,6 +64,7 @@ export class Publisher {
 			s.machineName,
 			s.machineContext,
 			s.progress ?? null,
+			s.subagentSummaries ?? null,
 		]);
 
 		if (this.lastDirectCriticalSig.get(agentId) !== criticalSig) {

@@ -1,0 +1,51 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions.result",
+	"id": "01J0000000000000000000GS15",
+	"d": {
+		"available": true,
+		"ok": true,
+		"action": "list",
+		"sessions": [
+			{
+				"id": "sess-closed-1",
+				"title": "Closed session",
+				"cwd": "/work/RemotePi",
+				"state": "idle",
+				"closed": true,
+				"failed": null,
+				"todo": {
+					"done": 2,
+					"doing": 1,
+					"blocked": 0,
+					"total": 4,
+					"now": "Implement protocol extensions"
+				},
+				"question": {
+					"id": "q-1",
+					"method": "choose",
+					"title": "Pick deployment target"
+				},
+				"subagents": {
+					"shown": [
+						{
+							"id": "sub-1",
+							"name": "builder",
+							"agent": "coder",
+							"state": "running",
+							"task": "Update schemas"
+						}
+					],
+					"more": 1
+				}
+			}
+		],
+		"closeAsleepSeconds": 3600,
+		"capabilities": {
+			"closeUndo": true,
+			"closeAsleep": true,
+			"holdsAsleep": true,
+			"restartIfIdle": true
+		}
+	}
+}

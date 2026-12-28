@@ -1,0 +1,22 @@
+{
+	"v": 1,
+	"t": "agent.control",
+	"id": "01JA0000000000000000000P51",
+	"ts": 1760342400000,
+	"d": {
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"action": "save_profile",
+		"profile": "fast-local",
+		"profileDraft": {
+			"config": {
+				"default": { "model": "anthropic/claude-sonnet-4-5", "thinking": "medium" },
+				"agents": { "explorer": { "model": "google/gemini-2.5-flash", "thinking": "low" } }
+			},
+			"orchestratorMode": "guided",
+			"controlledEngineering": true
+		},
+		"profileBase": {
+			"revision": "rev-42"
+		}
+	}
+}

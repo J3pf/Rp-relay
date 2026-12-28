@@ -1,0 +1,23 @@
+{
+	"v": 1,
+	"t": "agent.control.result",
+	"id": "01JA0000000000000000000P55",
+	"re": "01JA0000000000000000000P51",
+	"ts": 1760342400000,
+	"d": {
+		"reqId": "01JA0000000000000000000P53",
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"ok": true,
+		"action": "save_profile",
+		"profileSave": {
+			"profile": "fast-local",
+			"status": "saved",
+			"notes": [
+				{
+					"level": "info",
+					"text": "Profile fast-local saved"
+				}
+			]
+		}
+	}
+}

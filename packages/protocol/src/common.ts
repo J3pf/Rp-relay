@@ -36,6 +36,7 @@ export const QuotaWindow = Type.Object({
 	burnPctPerHour: OptNullable(Type.Number()),
 	paceStatus: OptNullable(QuotaPaceStatus),
 	runsOutInSec: OptNullable(Type.Integer()),
+	unlimited: Type.Optional(Type.Boolean()),
 });
 export type QuotaWindow = Static<typeof QuotaWindow>;
 
@@ -118,11 +119,22 @@ export const PromptCategory = Type.Union([
 	Type.Literal("dialog"),
 ]);
 
+/** Structured context attached to a prompt; every prose field accepts plaintext (v1) or SealedText (v2). */
+export const PromptContext = Type.Object({
+	happening: OptNullable(SealedText),
+	done: OptNullable(SealedText),
+	risk: OptNullable(SealedText),
+	recommendation: OptNullable(SealedText),
+	ifUnanswered: OptNullable(SealedText),
+});
+export type PromptContext = Static<typeof PromptContext>;
+
 /** Per-device sealed projection of a prompt carried upstream (`agent -> relay`) and stripped before app delivery. */
 export const PromptSealedView = Type.Object({
 	deviceId: Id,
 	title: SealedText,
 	message: OptNullable(SealedText),
+	context: OptNullable(PromptContext),
 	options: Type.Optional(Type.Array(Option)),
 	questions: OptNullable(Type.Array(Question, { minItems: 1, maxItems: 4 })),
 	allowFreeText: Type.Optional(Type.Boolean()),
@@ -137,6 +149,7 @@ export const PromptOpen = Type.Object({
 	category: PromptCategory,
 	title: SealedText,
 	message: OptNullable(SealedText),
+	context: OptNullable(PromptContext),
 	/**
 	 * Dispositivo para el que se sella el contenido (PROTOCOLO-V2 §4): la clave es del par
 	 * (máquina, dispositivo), así que sólo ese dispositivo puede abrirlo. Sin este campo, el contenido
@@ -317,6 +330,22 @@ export const SubagentTokens = Type.Object({
 	total: Type.Optional(Type.Number()),
 });
 export type SubagentTokens = Static<typeof SubagentTokens>;
+
+export const AgentSubagentSummary = Type.Object({
+	taskId: Type.String({ minLength: 1, maxLength: 128 }),
+	agent: Type.String({ minLength: 1, maxLength: 200 }),
+	label: OptNullable(Type.String({ maxLength: 200 })),
+	status: Type.Union([
+		Type.Literal("running"),
+		Type.Literal("done"),
+		Type.Literal("error"),
+		Type.Literal("stopped"),
+		Type.String({ minLength: 1, maxLength: 32 }),
+	]),
+	startedAt: OptNullable(Type.Number()),
+	endedAt: OptNullable(Type.Number()),
+});
+export type AgentSubagentSummary = Static<typeof AgentSubagentSummary>;
 
 export const SubagentUpdateEvent = Type.Object({
 	type: Type.Literal("subagent_update"),

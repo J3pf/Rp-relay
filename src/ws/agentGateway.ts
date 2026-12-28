@@ -2,6 +2,7 @@ import {
 	type AgentControlResult,
 	type AgentEvent,
 	type AgentHello,
+	type AgentHistoryEarlierResult,
 	type AgentSnapshot,
 	CloseCode,
 	type Envelope,
@@ -116,6 +117,9 @@ export class AgentSession {
 				return;
 			case "agent.control.result":
 				messages.onControlResult(this.conn.agentId!, env.d as AgentControlResult);
+				return;
+			case "agent.history.earlier.result":
+				messages.onEarlierHistoryResult(this.conn.agentId!, env.d as AgentHistoryEarlierResult);
 				return;
 		}
 	}

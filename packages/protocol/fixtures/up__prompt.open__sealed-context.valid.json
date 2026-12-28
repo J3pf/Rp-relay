@@ -1,0 +1,77 @@
+{
+	"v": 1,
+	"t": "prompt.open",
+	"ts": 1760342400000,
+	"id": "01JA0000000000000000000M20",
+	"d": {
+		"promptId": "01JA0000000000000000000P20",
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"kind": "select",
+		"category": "question",
+		"title": "sess-1",
+		"message": null,
+		"options": [],
+		"allowFreeText": false,
+		"sealedViews": [
+			{
+				"deviceId": "01JA0000000000000000000D01",
+				"title": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abcd",
+					"c": "ciphertext-title-ctx-0123456789"
+				},
+				"message": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abce",
+					"c": "ciphertext-msg-ctx-0123456789"
+				},
+				"context": {
+					"happening": {
+						"s": 1,
+						"k": "AbCdEfGhIjKlMnOpQrStUv",
+						"n": "0123456789-_abcf",
+						"c": "ciphertext-happening-0123456789"
+					},
+					"done": {
+						"s": 1,
+						"k": "AbCdEfGhIjKlMnOpQrStUv",
+						"n": "0123456789-_abc0",
+						"c": "ciphertext-done-0123456789"
+					},
+					"risk": {
+						"s": 1,
+						"k": "AbCdEfGhIjKlMnOpQrStUv",
+						"n": "0123456789-_abc1",
+						"c": "ciphertext-risk-0123456789"
+					},
+					"recommendation": {
+						"s": 1,
+						"k": "AbCdEfGhIjKlMnOpQrStUv",
+						"n": "0123456789-_abc2",
+						"c": "ciphertext-rec-0123456789"
+					},
+					"ifUnanswered": {
+						"s": 1,
+						"k": "AbCdEfGhIjKlMnOpQrStUv",
+						"n": "0123456789-_abc3",
+						"c": "ciphertext-unanswered-0123456789"
+					}
+				},
+				"options": [
+					{
+						"id": "0",
+						"label": {
+							"s": 1,
+							"k": "AbCdEfGhIjKlMnOpQrStUv",
+							"n": "0123456789-_abc4",
+							"c": "ciphertext-opt0-ctx-0123456789"
+						}
+					}
+				],
+				"allowFreeText": false
+			}
+		]
+	}
+}

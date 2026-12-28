@@ -192,6 +192,59 @@ export class AppSession {
 				const a = repos.agents.get(d.agentId);
 				const m = a ? repos.machines.get(a.machine_id) : undefined;
 				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
+				if (typeof d.beforeCursor === "string" && d.beforeCursor.length > 0) {
+					if (d.epoch !== undefined && d.epoch !== null && d.epoch !== a.epoch) {
+						this.reply(env, "agent.history.page", {
+							agentId: d.agentId,
+							epoch: a.epoch,
+							entries: [],
+							events: [],
+							hasMoreOlder: false,
+							oldestSeq: null,
+							oldestEntryIndex: null,
+							hasEarlierHistory: false,
+							historyBefore: null,
+						});
+						return;
+					}
+					messages
+						.requestEarlierHistory(this.device.id, {
+							agentId: d.agentId,
+							beforeCursor: d.beforeCursor,
+							limit: d.limit ?? null,
+							appConnId: this.conn.id,
+						})
+						.then((result) => {
+							if (this.conn.closed) return;
+							if (!result) {
+								this.reply(env, "agent.history.page", {
+									agentId: d.agentId,
+									epoch: a.epoch,
+									entries: [],
+									events: [],
+									hasMoreOlder: false,
+									oldestSeq: null,
+									oldestEntryIndex: 0,
+									hasEarlierHistory: false,
+									historyBefore: null,
+								});
+								return;
+							}
+							this.reply(env, "agent.history.page", {
+								agentId: d.agentId,
+								epoch: a.epoch,
+								entries: result.entries,
+								events: [],
+								hasMoreOlder: false,
+								oldestSeq: null,
+								oldestEntryIndex: 0,
+								hasEarlierHistory: result.hasMore,
+								historyBefore: result.historyBefore ?? null,
+							});
+						})
+						.catch((e) => this.handleAsyncError(env, e));
+					return;
+				}
 				const page = history.buildOlder(d.agentId, {
 					epoch: d.epoch ?? null,
 					beforeSeq: d.beforeSeq ?? null,
@@ -312,6 +365,7 @@ export class AppSession {
 	}
 
 	onClose(): void {
+		this.c().messages.onAppDisconnected(this.conn.id);
 		this.c().prompts.removeApp(this.conn);
 		this.c().hosts.removeApp(this.conn);
 		this.c().hub.removeApp(this.conn);

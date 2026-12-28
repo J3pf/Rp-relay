@@ -41,17 +41,17 @@ describe("migration 0010_pubkeys", () => {
 		expect(columnsOf("machines").map((column) => column.name)).not.toContain("pubkey");
 		expect(columnsOf("devices").map((column) => column.name)).not.toContain("pubkey");
 
-		expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual([10]);
+		expect(migrate(db, { dir: MIGRATIONS_DIR })).toContain(10);
 
 		expect(columnsOf("machines")).toContainEqual(expect.objectContaining({ name: "pubkey", type: "TEXT" }));
 		expect(columnsOf("devices")).toContainEqual(expect.objectContaining({ name: "pubkey", type: "TEXT" }));
 		expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual([]);
 	});
 
-	it("migrates a fresh database from schema 0 through to version 10", () => {
+	it("migrates a fresh database from schema 0 through version 10 and beyond", () => {
 		const expected = readMigrations(MIGRATIONS_DIR).map((migration) => migration.version);
 
-		expect(expected.at(-1)).toBe(10);
+		expect(expected).toContain(10);
 		expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual(expected);
 		expect(migrate(db, { dir: MIGRATIONS_DIR })).toEqual([]);
 

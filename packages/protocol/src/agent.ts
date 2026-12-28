@@ -1,6 +1,7 @@
 import { type Static, Type } from "@sinclair/typebox";
 import {
 	AgentStatus,
+	AgentSubagentSummary,
 	Answer,
 	AnswerBody,
 	Entry,
@@ -13,6 +14,7 @@ import {
 	UserMessageAck,
 	UserMessageBody,
 } from "./common.js";
+import { MAX_PREVIEW_CHARS } from "./constants.js";
 import { Caps, PubKey } from "./e2e.js";
 
 // ---- Plugin → Relay (PROTOCOLO §4) ----
@@ -49,6 +51,8 @@ export const AgentHello = Type.Object({
 	model: OptNullable(Type.Object({ provider: Type.String(), id: Type.String() })),
 	thinking: OptNullable(Type.String()),
 	status: AgentStatus,
+	lastError: OptNullable(Type.String({ maxLength: MAX_PREVIEW_CHARS })),
+	subagents: Type.Optional(Type.Array(AgentSubagentSummary, { maxItems: 20 })),
 	openPrompts: Type.Optional(Type.Array(PromptOpen)),
 	caps: Type.Optional(Caps),
 });
@@ -59,9 +63,27 @@ export const AgentSnapshot = Type.Object({
 	seq: Type.Integer({ minimum: 0 }),
 	entries: Type.Array(Entry),
 	truncated: Type.Optional(Type.Boolean()),
+	historyBefore: OptNullable(Type.String({ minLength: 1, maxLength: 256 })),
 	lastActivityAt: OptNullable(Type.Number()),
 });
 export type AgentSnapshot = Static<typeof AgentSnapshot>;
+
+export const AgentHistoryEarlierRequest = Type.Object({
+	reqId: Id,
+	deviceId: Type.Optional(Id),
+	beforeCursor: Type.String({ minLength: 1, maxLength: 256 }),
+	limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+});
+export type AgentHistoryEarlierRequest = Static<typeof AgentHistoryEarlierRequest>;
+
+export const AgentHistoryEarlierResult = Type.Object({
+	reqId: Id,
+	entries: Type.Array(Entry, { maxItems: 200 }),
+	historyBefore: OptNullable(Type.String({ minLength: 1, maxLength: 256 })),
+	hasMore: Type.Boolean(),
+	error: Type.Optional(Type.String({ maxLength: 500 })),
+});
+export type AgentHistoryEarlierResult = Static<typeof AgentHistoryEarlierResult>;
 
 export const AgentEvent = Type.Object({
 	epoch: Id,
@@ -130,6 +152,8 @@ export const AgentControlAction = Type.Union([
 	Type.Literal("cancel_subagent"),
 	Type.Literal("apply_profile"),
 	Type.Literal("clear_profile"),
+	Type.Literal("get_profile_editor"),
+	Type.Literal("save_profile"),
 	Type.Literal("list_sessions"),
 	Type.Literal("switch_session"),
 	Type.Literal("list_jobs"),
@@ -184,6 +208,13 @@ export type GentleBackgroundPolicy = Static<typeof GentleBackgroundPolicy>;
 export const AgentQueueKind = Type.Union([Type.Literal("steer"), Type.Literal("followUp")]);
 export type AgentQueueKind = Static<typeof AgentQueueKind>;
 
+export const GentleProfileDraft = Type.Object({
+	config: Type.Record(Type.String(), Type.Unknown()),
+	orchestratorMode: OptNullable(Type.String({ maxLength: 64 })),
+	controlledEngineering: OptNullable(Type.Boolean()),
+});
+export type GentleProfileDraft = Static<typeof GentleProfileDraft>;
+
 export const AgentControlPayload = Type.Object({
 	action: AgentControlAction,
 	mode: Type.Optional(GentlePermissionMode),
@@ -192,6 +223,8 @@ export const AgentControlPayload = Type.Object({
 	taskId: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 	profile: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 	profileMode: Type.Optional(GentleProfileMode),
+	profileDraft: Type.Optional(GentleProfileDraft),
+	profileBase: OptNullable(Type.Record(Type.String(), Type.Unknown())),
 	confirmation: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
 	sessionScope: Type.Optional(GentleSessionsScope),
 	sessionId: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
@@ -431,6 +464,7 @@ export const AgentModelInfo = Type.Object({
 	id: Type.String({ minLength: 1, maxLength: 256 }),
 	name: Type.String({ maxLength: 256 }),
 	reasoning: Type.Optional(Type.Boolean()),
+	thinkingLevelMap: OptNullable(Type.Record(Type.String(), Type.String())),
 	inputCost: Type.Optional(Type.Number({ minimum: 0 })),
 	outputCost: Type.Optional(Type.Number({ minimum: 0 })),
 	cacheReadCost: Type.Optional(Type.Number({ minimum: 0 })),
@@ -438,6 +472,44 @@ export const AgentModelInfo = Type.Object({
 	active: Type.Optional(Type.Boolean()),
 });
 export type AgentModelInfo = Static<typeof AgentModelInfo>;
+
+export const GentleProfileBinding = Type.Object({
+	session: OptNullable(Type.String({ maxLength: 128 })),
+	default: OptNullable(Type.String({ maxLength: 128 })),
+	repo: OptNullable(Type.String({ maxLength: 128 })),
+	effective: OptNullable(Type.String({ maxLength: 128 })),
+	source: OptNullable(Type.String({ maxLength: 64 })),
+});
+export type GentleProfileBinding = Static<typeof GentleProfileBinding>;
+
+export const GentleAgentDefinition = Type.Object({
+	name: Type.String({ minLength: 1, maxLength: 128 }),
+	role: OptNullable(Type.String({ maxLength: 128 })),
+	description: OptNullable(Type.String({ maxLength: 500 })),
+	job: OptNullable(Type.String({ maxLength: 64 })),
+	defaultModel: OptNullable(Type.String({ maxLength: 256 })),
+	defaultThinking: OptNullable(Type.String({ maxLength: 32 })),
+});
+export type GentleAgentDefinition = Static<typeof GentleAgentDefinition>;
+
+export const GentleProfileEditorState = Type.Object({
+	canEdit: Type.Boolean(),
+	profiles: Type.Record(Type.String(), Type.Unknown()),
+	workflow: OptNullable(Type.Unknown()),
+	active: OptNullable(Type.String({ maxLength: 128 })),
+	binding: OptNullable(GentleProfileBinding),
+	agentDefinitions: Type.Optional(Type.Array(GentleAgentDefinition, { maxItems: 128 })),
+	models: Type.Optional(Type.Array(AgentModelInfo, { maxItems: 500 })),
+	revision: OptNullable(Type.String({ maxLength: 128 })),
+});
+export type GentleProfileEditorState = Static<typeof GentleProfileEditorState>;
+
+export const GentleProfileSaveResult = Type.Object({
+	profile: Type.Optional(Type.String({ maxLength: 128 })),
+	status: Type.Union([Type.Literal("saved"), Type.Literal("stale"), Type.Literal("not_saved")]),
+	notes: Type.Optional(Type.Array(GentleProfileNote, { maxItems: 20 })),
+});
+export type GentleProfileSaveResult = Static<typeof GentleProfileSaveResult>;
 
 export const AgentModelsState = Type.Object({
 	available: Type.Boolean(),
@@ -480,6 +552,8 @@ export const AgentControlResult = Type.Object({
 	cancelled: Type.Optional(GentleSubagentCancelResult),
 	profiles: Type.Optional(GentleProfilesState),
 	profileResult: Type.Optional(GentleProfileApplyResult),
+	profileEditor: Type.Optional(GentleProfileEditorState),
+	profileSave: Type.Optional(GentleProfileSaveResult),
 	sessions: Type.Optional(GentleSessionsState),
 	jobs: Type.Optional(GentleJobsState),
 	jobOutput: Type.Optional(GentleJobOutput),

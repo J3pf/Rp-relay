@@ -1,0 +1,23 @@
+{
+	"v": 1,
+	"t": "agent.history.page",
+	"ts": 1760342400000,
+	"d": {
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"epoch": "01JA0000000000000000000E01",
+		"entries": [
+			{
+				"eid": "entry-0000",
+				"kind": "user",
+				"at": 1760342000000,
+				"msg": { "role": "user", "content": "Earlier prompt" }
+			}
+		],
+		"events": [],
+		"hasMoreOlder": false,
+		"oldestSeq": null,
+		"oldestEntryIndex": 0,
+		"hasEarlierHistory": true,
+		"historyBefore": "entry-0000"
+	}
+}

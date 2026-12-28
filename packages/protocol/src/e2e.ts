@@ -212,16 +212,35 @@ export async function openJson<T = unknown>(key: CryptoKey, value: SealedText, a
 	}
 }
 
-/** ¿Este cuerpo de prompt lleva contenido sellado? Cubre título, mensaje, opciones, cuestionario y `sealedViews`. */
+/** Checks whether a prompt payload carries any sealed field across title, message, context, options, questions, or sealedViews. */
 export function carriesSealedText(payload: {
 	title?: unknown;
 	message?: unknown;
+	context?: {
+		happening?: unknown;
+		done?: unknown;
+		risk?: unknown;
+		recommendation?: unknown;
+		ifUnanswered?: unknown;
+	} | null;
 	options?: { label?: unknown }[];
 	questions?: { question?: unknown; header?: unknown; options?: { label?: unknown }[] }[];
 	sealedViews?: unknown[];
 }): boolean {
 	if (Array.isArray(payload.sealedViews) && payload.sealedViews.length > 0) return true;
 	if (isSealed(payload.title) || isSealed(payload.message)) return true;
+	if (payload.context && typeof payload.context === "object") {
+		const ctx = payload.context;
+		if (
+			isSealed(ctx.happening) ||
+			isSealed(ctx.done) ||
+			isSealed(ctx.risk) ||
+			isSealed(ctx.recommendation) ||
+			isSealed(ctx.ifUnanswered)
+		) {
+			return true;
+		}
+	}
 	if (Array.isArray(payload.options) && payload.options.some((o) => isSealed(o?.label))) return true;
 	return (
 		Array.isArray(payload.questions) &&

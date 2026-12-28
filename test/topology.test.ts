@@ -39,6 +39,8 @@ function agent(id: string, overrides: Partial<AgentRow> = {}): AgentRow {
 		transport: null,
 		last_seq: 0,
 		last_preview: `activity-${id}`,
+		last_error: null,
+		last_done_seq: null,
 		first_seen_at: now,
 		last_seen_at: now,
 		archived_at: null,

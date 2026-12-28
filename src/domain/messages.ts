@@ -1,4 +1,10 @@
-import type { AgentControlResult, AppAgentControl, SealedText } from "@j3pf/rp-protocol";
+import type {
+	AgentControlResult,
+	AgentHistoryEarlierResult,
+	AppAgentControl,
+	Entry,
+	SealedText,
+} from "@j3pf/rp-protocol";
 import { type Attachment, envelope, type UserMessageAck } from "@j3pf/rp-protocol";
 import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
@@ -18,6 +24,43 @@ const KEEP = 100;
 const MAX_DONE_AGENTS = 2_000;
 const MAX_PENDING_MESSAGES = 512;
 const MAX_CONTROL_WAITERS = 256;
+const MAX_EARLIER_HISTORY_WAITERS = 256;
+const EARLIER_HISTORY_TIMEOUT_MS = 10_000;
+const MAX_EARLIER_HISTORY_ENTRIES = 200;
+const EARLIER_HISTORY_BYTE_BUDGET = 180_000;
+
+function capEarlierHistoryResult(result: AgentHistoryEarlierResult): AgentHistoryEarlierResult {
+	const raw = Array.isArray(result.entries) ? result.entries : [];
+	const cappedByCount =
+		raw.length > MAX_EARLIER_HISTORY_ENTRIES ? raw.slice(raw.length - MAX_EARLIER_HISTORY_ENTRIES) : raw;
+	let trimmed = cappedByCount.length < raw.length;
+	let totalBytes = 0;
+	let startIdx = cappedByCount.length;
+	for (let i = cappedByCount.length - 1; i >= 0; i--) {
+		const size = Buffer.byteLength(JSON.stringify(cappedByCount[i]), "utf8") + 1;
+		if (totalBytes + size > EARLIER_HISTORY_BYTE_BUDGET) {
+			trimmed = true;
+			break;
+		}
+		totalBytes += size;
+		startIdx = i;
+	}
+	const entries: Entry[] = cappedByCount.slice(startIdx);
+	if (trimmed) {
+		const nextCursor = entries[0]?.eid ? entries[0].eid.slice(0, 256) : null;
+		return {
+			...result,
+			entries,
+			hasMore: entries.length > 0 && nextCursor !== null,
+			historyBefore: nextCursor,
+		};
+	}
+	return {
+		...result,
+		entries,
+		historyBefore: result.historyBefore ?? null,
+	};
+}
 
 /** Enrutamiento de mensajes de usuario con idempotencia por `clientMsgId` (RESILIENCIA §3.2). */
 export class MessageService {
@@ -30,6 +73,16 @@ export class MessageService {
 	private controlWaiters = new Map<
 		string,
 		{ agentId: string; resolve: (r: AgentControlResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+	>();
+	private earlierHistoryWaiters = new Map<
+		string,
+		{
+			agentId: string;
+			appConnId?: string;
+			resolve: (r: AgentHistoryEarlierResult | null) => void;
+			reject: (e: Error) => void;
+			timer: NodeJS.Timeout;
+		}
 	>();
 
 	constructor(private c: () => Ctx) {}
@@ -160,6 +213,20 @@ export class MessageService {
 		if (req.action === "apply_profile" && !req.profile?.trim()) {
 			throw new RelayError("bad_request", "profile es obligatorio para apply_profile");
 		}
+		if (req.action === "save_profile") {
+			if (!req.profile?.trim()) {
+				throw new RelayError("bad_request", "profile es obligatorio para save_profile");
+			}
+			if (
+				!req.profileDraft ||
+				typeof req.profileDraft !== "object" ||
+				!req.profileDraft.config ||
+				typeof req.profileDraft.config !== "object" ||
+				Array.isArray(req.profileDraft.config)
+			) {
+				throw new RelayError("bad_request", "profileDraft es obligatorio para save_profile");
+			}
+		}
 		if (req.action === "switch_session" && !req.sessionId?.trim()) {
 			throw new RelayError("bad_request", "sessionId es obligatorio para switch_session");
 		}
@@ -226,7 +293,11 @@ export class MessageService {
 					...(req.taskId?.trim() ? { taskId: req.taskId.trim() } : {}),
 					...(req.profile?.trim() ? { profile: req.profile.trim() } : {}),
 					...(req.profileMode !== undefined ? { profileMode: req.profileMode } : {}),
-					...(req.confirmation?.trim() ? { confirmation: req.confirmation.trim() } : {}),
+					...(req.profileDraft !== undefined ? { profileDraft: req.profileDraft } : {}),
+					...(req.profileBase !== undefined ? { profileBase: req.profileBase } : {}),
+					...(req.action !== "save_profile" && req.confirmation?.trim()
+						? { confirmation: req.confirmation.trim() }
+						: {}),
 					...(req.sessionScope !== undefined ? { sessionScope: req.sessionScope } : {}),
 					...(req.sessionId?.trim() ? { sessionId: req.sessionId.trim() } : {}),
 					...(req.jobId?.trim() ? { jobId: req.jobId.trim() } : {}),
@@ -269,6 +340,84 @@ export class MessageService {
 		w.resolve({ ...result, agentId });
 	}
 
+	async requestEarlierHistory(
+		deviceId: string,
+		opts: {
+			agentId: string;
+			beforeCursor: string;
+			limit?: number | null;
+			appConnId?: string;
+			timeoutMs?: number;
+		},
+	): Promise<AgentHistoryEarlierResult | null> {
+		const { repos, hub } = this.c();
+		const agent = repos.agents.get(opts.agentId);
+		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
+		if (!agent || !machine || machine.revoked_at) throw new RelayError("not_found", "agente desconocido");
+		const conn = hub.agents.get(opts.agentId);
+		if (!conn) return null;
+		if (this.earlierHistoryWaiters.size >= MAX_EARLIER_HISTORY_WAITERS) {
+			throw new RelayError("conflict", "demasiadas solicitudes de historial en curso");
+		}
+
+		const reqId = ulid();
+		const k = this.key(opts.agentId, reqId);
+		const limit = Math.min(Math.max(1, opts.limit ?? 50), MAX_EARLIER_HISTORY_ENTRIES);
+		const timeoutMs = opts.timeoutMs ?? EARLIER_HISTORY_TIMEOUT_MS;
+		const p = new Promise<AgentHistoryEarlierResult | null>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				this.earlierHistoryWaiters.delete(k);
+				reject(new RelayError("agent_timeout", "el agente no respondió a tiempo con historial anterior"));
+			}, timeoutMs);
+			timer.unref();
+			this.earlierHistoryWaiters.set(k, {
+				agentId: opts.agentId,
+				...(opts.appConnId ? { appConnId: opts.appConnId } : {}),
+				resolve,
+				reject,
+				timer,
+			});
+		});
+
+		const ok = conn.send(
+			envelope(
+				"agent.history.earlier",
+				{
+					reqId,
+					deviceId,
+					beforeCursor: opts.beforeCursor,
+					limit,
+				},
+				{ id: ulid() },
+			),
+		);
+		if (!ok) {
+			const w = this.earlierHistoryWaiters.get(k);
+			if (w) clearTimeout(w.timer);
+			this.earlierHistoryWaiters.delete(k);
+			return null;
+		}
+		return p;
+	}
+
+	onEarlierHistoryResult(agentId: string, result: AgentHistoryEarlierResult): void {
+		const k = this.key(agentId, result.reqId);
+		const w = this.earlierHistoryWaiters.get(k);
+		if (!w) return;
+		this.earlierHistoryWaiters.delete(k);
+		clearTimeout(w.timer);
+		w.resolve(capEarlierHistoryResult(result));
+	}
+
+	onAppDisconnected(appConnId: string): void {
+		for (const [k, w] of this.earlierHistoryWaiters) {
+			if (w.appConnId !== appConnId) continue;
+			clearTimeout(w.timer);
+			this.earlierHistoryWaiters.delete(k);
+			w.resolve(null);
+		}
+	}
+
 	onAgentDisconnected(agentId: string): void {
 		for (const [k, w] of this.waiters) {
 			if (w.agentId !== agentId) continue;
@@ -282,6 +431,12 @@ export class MessageService {
 			clearTimeout(w.timer);
 			this.controlWaiters.delete(k);
 			w.reject(new RelayError("agent_offline", "el agente se desconectó"));
+		}
+		for (const [k, w] of this.earlierHistoryWaiters) {
+			if (w.agentId !== agentId) continue;
+			clearTimeout(w.timer);
+			this.earlierHistoryWaiters.delete(k);
+			w.resolve(null);
 		}
 	}
 
@@ -300,8 +455,13 @@ export class MessageService {
 			clearTimeout(w.timer);
 			w.reject(err);
 		}
+		for (const w of this.earlierHistoryWaiters.values()) {
+			clearTimeout(w.timer);
+			w.resolve(null);
+		}
 		this.waiters.clear();
 		this.controlWaiters.clear();
+		this.earlierHistoryWaiters.clear();
 		this.pending.clear();
 	}
 }

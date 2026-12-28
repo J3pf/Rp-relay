@@ -265,6 +265,26 @@ export class HostService {
 			env.t === "host.spawn" && typeof d.initialPrompt === "string" && d.initialPrompt ? d.initialPrompt : undefined;
 		if (env.t === "host.spawn") delete body.initialPrompt;
 
+		if (env.t === "host.gentle_sessions") {
+			const action = typeof body.action === "string" ? body.action : "";
+			const requiresSessionId =
+				action === "wake" ||
+				action === "hibernate" ||
+				action === "close" ||
+				action === "undo" ||
+				action === "details" ||
+				action === "hold" ||
+				action === "restart_if_idle";
+			if (requiresSessionId && (typeof body.sessionId !== "string" || body.sessionId.trim().length === 0)) {
+				return void reply(ErrorCode.BadRequest, `sessionId es obligatorio para ${action}`);
+			}
+			if (action === "set_close_asleep" && typeof body.seconds !== "number") {
+				return void reply(ErrorCode.BadRequest, "seconds es obligatorio para set_close_asleep");
+			}
+			if (typeof body.sessionId === "string") body.sessionId = body.sessionId.trim();
+			if (typeof body.subagentId === "string") body.subagentId = body.subagentId.trim();
+		}
+
 		this.dispatchPending({
 			machineId,
 			t: env.t,

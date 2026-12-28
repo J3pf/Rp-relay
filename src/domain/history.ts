@@ -19,6 +19,8 @@ export interface HistoryResult {
 	hasMoreOlder: boolean;
 	oldestSeq?: number | null;
 	oldestEntryIndex?: number | null;
+	hasEarlierHistory?: boolean;
+	historyBefore?: string | null;
 	needsResync: boolean;
 }
 
@@ -37,6 +39,25 @@ export interface HistoryPageResult {
 	hasMoreOlder: boolean;
 	oldestSeq?: number | null;
 	oldestEntryIndex?: number | null;
+	hasEarlierHistory?: boolean;
+	historyBefore?: string | null;
+}
+
+function resolveEarlierHistory(
+	snapPayload: { entries: unknown[]; truncated?: boolean; historyBefore?: string | null },
+	liveAgentOnline: boolean,
+	entryStart: number,
+): { hasEarlierHistory?: boolean; historyBefore?: string | null } {
+	if (entryStart !== 0 || !snapPayload.truncated || !liveAgentOnline) return {};
+	const explicit =
+		typeof snapPayload.historyBefore === "string" && snapPayload.historyBefore.length > 0
+			? snapPayload.historyBefore.slice(0, 256)
+			: null;
+	const oldest = (snapPayload.entries as Entry[])[0];
+	const fallback = oldest && typeof oldest.eid === "string" && oldest.eid.length > 0 ? oldest.eid.slice(0, 256) : null;
+	const cursor = explicit ?? fallback;
+	if (!cursor) return {};
+	return { hasEarlierHistory: true, historyBefore: cursor };
 }
 
 function takeTailEntries(
@@ -159,6 +180,7 @@ export class HistoryService {
 		let hasMoreOlder = overflowed || rowsBudgetExceeded;
 		let oldestSeq: number | null = kept.length > 0 ? kept[0]!.seq : null;
 		let oldestEntryIndex: number | null = null;
+		let earlier: { hasEarlierHistory?: boolean; historyBefore?: string | null } = {};
 
 		if (!canResume && snapMeta !== null && !overflowed && !rowsBudgetExceeded) {
 			const snap = repos.events.snapshot(agentId, cur);
@@ -188,6 +210,10 @@ export class HistoryService {
 				} else {
 					oldestEntryIndex = 0;
 				}
+				if (oldestEntryIndex === 0) {
+					hasMoreOlder = false;
+					earlier = resolveEarlierHistory(snap.payload, hub.agents.has(agentId), 0);
+				}
 			}
 		}
 
@@ -201,6 +227,7 @@ export class HistoryService {
 			hasMoreOlder,
 			oldestSeq,
 			oldestEntryIndex,
+			...earlier,
 			needsResync: !snapMeta || snapPruned,
 		};
 		if (truncated) out.truncated = true;
@@ -208,7 +235,7 @@ export class HistoryService {
 	}
 
 	buildOlder(agentId: string, opts: HistoryOlderOptions): HistoryPageResult {
-		const { repos } = this.c();
+		const { repos, hub } = this.c();
 		const a = repos.agents.get(agentId)!;
 		const cur = a.epoch;
 		if (opts.epoch !== undefined && opts.epoch !== null && opts.epoch !== cur) {
@@ -251,6 +278,7 @@ export class HistoryService {
 			let entries: Entry[] = [];
 			let hasMoreOlder = false;
 			let oldestEntryIndex: number | null = null;
+			let earlier: { hasEarlierHistory?: boolean; historyBefore?: string | null } = {};
 			if (snapMeta !== null) {
 				const snap = repos.events.snapshot(agentId, cur);
 				if (snap) {
@@ -267,6 +295,10 @@ export class HistoryService {
 					entries = picked;
 					hasMoreOlder = entryStart > 0;
 					oldestEntryIndex = rawEntries.length > 0 ? entryStart : 0;
+					if (oldestEntryIndex === 0) {
+						hasMoreOlder = false;
+						earlier = resolveEarlierHistory(snap.payload, hub.agents.has(agentId), 0);
+					}
 				}
 			}
 
@@ -278,6 +310,7 @@ export class HistoryService {
 				hasMoreOlder,
 				oldestSeq: null,
 				oldestEntryIndex,
+				...earlier,
 			};
 		}
 
@@ -304,14 +337,17 @@ export class HistoryService {
 				byteBudget,
 				true,
 			);
+			const hasMoreOlder = entries.length > 0 && entryStart > 0;
+			const earlier = entryStart === 0 ? resolveEarlierHistory(snap.payload, hub.agents.has(agentId), 0) : {};
 			return {
 				agentId,
 				epoch: cur,
 				entries,
 				events: [],
-				hasMoreOlder: entries.length > 0 && entryStart > 0,
+				hasMoreOlder,
 				oldestSeq: null,
 				oldestEntryIndex: entryStart,
+				...earlier,
 			};
 		}
 

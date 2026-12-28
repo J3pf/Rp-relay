@@ -136,7 +136,12 @@ export class EventsRepo {
 	snapshot(
 		agentId: string,
 		epoch: string,
-	): { seq: number; payload: { entries: unknown[]; truncated?: boolean; pruned?: boolean } } | undefined {
+	):
+		| {
+				seq: number;
+				payload: { entries: unknown[]; truncated?: boolean; pruned?: boolean; historyBefore?: string | null };
+		  }
+		| undefined {
 		const r = stmt(this.db, "SELECT seq,payload FROM snapshots WHERE agent_id=? AND epoch=?").get(agentId, epoch) as
 			| { seq: number; payload: string }
 			| undefined;

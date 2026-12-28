@@ -186,4 +186,101 @@ describe("agent.control RPC routing", () => {
 		agent.close();
 		app.close();
 	});
+
+	it("routes get_profile_editor and save_profile, validates required params, and strips confirmation bypass on save_profile", async () => {
+		const m = await pairMachine(t);
+		const d = await pairDevice(t);
+		const { client: agent, agentId } = await connectAgent(t, m);
+		const { client: app } = await connectApp(t, d);
+
+		// 1) get_profile_editor round-trip including reasoning & thinkingLevelMap
+		const idEd = app.send("agent.control", { agentId, action: "get_profile_editor" });
+		const reqEd = await agent.next("agent.control");
+		expect(reqEd.d).toMatchObject({ deviceId: d.deviceId, action: "get_profile_editor" });
+		agent.send("agent.control.result", {
+			reqId: (reqEd.d as any).reqId,
+			ok: true,
+			action: "get_profile_editor",
+			profileEditor: {
+				canEdit: true,
+				profiles: { default: { default: { model: "anthropic/claude-sonnet-4-5" } } },
+				active: "default",
+				binding: { session: "default", default: "default", repo: null },
+				agentDefinitions: [{ name: "explorer", job: "Explore" }],
+				models: [
+					{
+						provider: "anthropic",
+						id: "claude-sonnet-4-5",
+						name: "Claude Sonnet 4.5",
+						reasoning: true,
+						thinkingLevelMap: { low: "low", high: "high" },
+					},
+				],
+				revision: "rev-1",
+			},
+		});
+		const resEd = await app.next((e) => e.t === "agent.control.result" && e.re === idEd);
+		expect((resEd.d as any).profileEditor.models[0].thinkingLevelMap).toEqual({ low: "low", high: "high" });
+		expect((resEd.d as any).profileEditor.canEdit).toBe(true);
+
+		// 2) save_profile forwards profile, profileDraft, profileBase and NEVER forwards confirmation bypass
+		const draft = {
+			config: { default: { model: "anthropic/claude-sonnet-4-5", thinking: "medium" } },
+			orchestratorMode: "guided",
+			controlledEngineering: true,
+		};
+		const base = { revision: "rev-1" };
+		const idSave = app.send("agent.control", {
+			agentId,
+			action: "save_profile",
+			profile: "  fast-local  ",
+			profileDraft: draft,
+			profileBase: base,
+			confirmation: "bypass-attempt",
+		});
+		const reqSave = await agent.next("agent.control");
+		expect(reqSave.d).toMatchObject({
+			deviceId: d.deviceId,
+			action: "save_profile",
+			profile: "fast-local",
+			profileDraft: draft,
+			profileBase: base,
+		});
+		expect((reqSave.d as any).confirmation).toBeUndefined();
+
+		agent.send("agent.control.result", {
+			reqId: (reqSave.d as any).reqId,
+			ok: true,
+			action: "save_profile",
+			profileSave: {
+				profile: "fast-local",
+				status: "stale",
+				notes: [{ level: "warning", text: "Profile changed on desktop" }],
+			},
+		});
+		const resSave = await app.next((e) => e.t === "agent.control.result" && e.re === idSave);
+		expect((resSave.d as any).profileSave).toEqual({
+			profile: "fast-local",
+			status: "stale",
+			notes: [{ level: "warning", text: "Profile changed on desktop" }],
+		});
+
+		// 3) Validation rejects save_profile missing profile or profileDraft
+		const idMissingProfile = app.send("agent.control", {
+			agentId,
+			action: "save_profile",
+			profileDraft: draft,
+		});
+		expect((await app.next((e) => e.re === idMissingProfile)).d).toMatchObject({ code: "bad_request" });
+
+		const idMissingDraft = app.send("agent.control", {
+			agentId,
+			action: "save_profile",
+			profile: "fast-local",
+		});
+		expect((await app.next((e) => e.re === idMissingDraft)).d).toMatchObject({ code: "bad_request" });
+
+		agent.close();
+		app.close();
+	});
 });

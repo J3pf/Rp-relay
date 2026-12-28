@@ -1,0 +1,31 @@
+{
+	"v": 1,
+	"t": "host.quotas",
+	"ts": 1760342400000,
+	"d": {
+		"quotas": [
+			{
+				"family": "claude",
+				"label": "Claude (Max)",
+				"plan": "max",
+				"ok": true,
+				"notConfigured": false,
+				"error": null,
+				"primaryWindowId": "5h",
+				"windows": [
+					{
+						"id": "5h",
+						"label": "5h",
+						"usedPercent": 0,
+						"remainingPercent": 100,
+						"resetsAt": null,
+						"resetsInSec": null,
+						"note": "unlimited",
+						"unlimited": true
+					}
+				],
+				"updatedAt": "2026-10-15T05:43:14.794Z"
+			}
+		]
+	}
+}
