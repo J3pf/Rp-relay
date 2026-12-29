@@ -1,14 +1,15 @@
 import type {
+	AgentControlAction,
 	AgentControlResult,
 	AgentHistoryEarlierResult,
 	AppAgentControl,
-	Entry,
 	SealedText,
 } from "@j3pf/rp-protocol";
 import { type Attachment, envelope, type UserMessageAck } from "@j3pf/rp-protocol";
 import { ulid } from "ulid";
 import type { Ctx } from "../context.js";
 import { RelayError } from "../util/errors.js";
+import { capEarlierHistoryResult, DEFAULT_OLDER_LIMIT, MAX_OLDER_LIMIT } from "./history.js";
 
 export interface SendUserMessage {
 	agentId: string;
@@ -26,67 +27,212 @@ const MAX_PENDING_MESSAGES = 512;
 const MAX_CONTROL_WAITERS = 256;
 const MAX_EARLIER_HISTORY_WAITERS = 256;
 const EARLIER_HISTORY_TIMEOUT_MS = 10_000;
-const MAX_EARLIER_HISTORY_ENTRIES = 200;
-const EARLIER_HISTORY_BYTE_BUDGET = 180_000;
-const EARLIER_HISTORY_SINGLE_ENTRY_FRAME_BUDGET = 900_000;
 
-function capEarlierHistoryResult(result: AgentHistoryEarlierResult): AgentHistoryEarlierResult {
-	const raw = Array.isArray(result.entries) ? result.entries : [];
-	const cappedByCount =
-		raw.length > MAX_EARLIER_HISTORY_ENTRIES ? raw.slice(raw.length - MAX_EARLIER_HISTORY_ENTRIES) : raw;
-	const trimmedByCount = cappedByCount.length < raw.length;
-	let trimmedByBytes = false;
-	let totalBytes = 0;
-	let startIdx = cappedByCount.length;
-	let singleBoundedEntry: Entry | null = null;
-	for (let i = cappedByCount.length - 1; i >= 0; i--) {
-		const candidate = cappedByCount[i]!;
-		const size = Buffer.byteLength(JSON.stringify(candidate), "utf8") + 1;
-		if (totalBytes + size > EARLIER_HISTORY_BYTE_BUDGET) {
-			if (startIdx === cappedByCount.length) {
-				if (size <= EARLIER_HISTORY_SINGLE_ENTRY_FRAME_BUDGET) {
-					totalBytes += size;
-					startIdx = i;
-				} else {
-					const rawMsg =
-						candidate.msg && typeof candidate.msg === "object" ? (candidate.msg as Record<string, unknown>) : null;
-					const role = rawMsg && typeof rawMsg.role === "string" ? rawMsg.role : undefined;
-					singleBoundedEntry = {
-						...candidate,
-						msg: {
-							...(role ? { role } : {}),
-							truncated: true,
-							content: [{ type: "text", text: "[contenido truncado por tamaño]" }],
-						},
-					};
-					startIdx = i;
-				}
-				if (i > 0) trimmedByBytes = true;
-			} else {
-				trimmedByBytes = true;
-			}
-			break;
-		}
-		totalBytes += size;
-		startIdx = i;
-	}
-	const entries: Entry[] = singleBoundedEntry ? [singleBoundedEntry] : cappedByCount.slice(startIdx);
-	const trimmed = trimmedByCount || trimmedByBytes;
-	if (trimmed) {
-		const nextCursor = entries[0]?.eid ? entries[0].eid.slice(0, 256) : null;
-		return {
-			...result,
-			entries,
-			hasMore: entries.length > 0 && nextCursor !== null,
-			historyBefore: nextCursor,
-		};
-	}
-	return {
-		...result,
-		entries,
-		historyBefore: result.historyBefore ?? null,
-	};
+interface ControlActionSpec {
+	/** When true, action is rejected if `agent.redacted === 1` because it exposes or mutates sensitive content. */
+	redactedBlocked?: boolean;
+	/** Validates and returns the normalized fields to forward to the live agent. */
+	normalize: (req: AppAgentControl) => Record<string, unknown>;
 }
+
+function requireTrimmed(value: string | undefined, field: string, action: AgentControlAction): string {
+	const trimmed = value?.trim();
+	if (!trimmed) throw new RelayError("bad_request", `${field} es obligatorio para ${action}`);
+	return trimmed;
+}
+
+function optTrimmed(value: string | undefined): string | undefined {
+	const trimmed = value?.trim();
+	return trimmed ? trimmed : undefined;
+}
+
+const noExtraFields = (): Record<string, unknown> => ({});
+
+const CONTROL_ACTION_SPECS: Record<AgentControlAction, ControlActionSpec> = {
+	get_state: { normalize: noExtraFields },
+	set_permission_mode: {
+		normalize: (req) => {
+			if (!req.mode) throw new RelayError("bad_request", "mode es obligatorio para set_permission_mode");
+			return { mode: req.mode };
+		},
+	},
+	set_review_mode: {
+		normalize: (req) => {
+			if (typeof req.enabled !== "boolean") {
+				throw new RelayError("bad_request", "enabled es obligatorio para set_review_mode");
+			}
+			return {
+				enabled: req.enabled,
+				...(req.scope !== undefined ? { scope: req.scope } : {}),
+			};
+		},
+	},
+	cancel_subagent: {
+		normalize: (req) => ({ taskId: requireTrimmed(req.taskId, "taskId", "cancel_subagent") }),
+	},
+	apply_profile: {
+		normalize: (req) => {
+			const profile = requireTrimmed(req.profile, "profile", "apply_profile");
+			const confirmation = optTrimmed(req.confirmation);
+			return {
+				profile,
+				...(req.profileMode !== undefined ? { profileMode: req.profileMode } : {}),
+				...(confirmation ? { confirmation } : {}),
+			};
+		},
+	},
+	clear_profile: {
+		normalize: (req) => {
+			const confirmation = optTrimmed(req.confirmation);
+			return {
+				...(req.profileMode !== undefined ? { profileMode: req.profileMode } : {}),
+				...(confirmation ? { confirmation } : {}),
+			};
+		},
+	},
+	get_profile_editor: {
+		redactedBlocked: true,
+		normalize: noExtraFields,
+	},
+	save_profile: {
+		redactedBlocked: true,
+		normalize: (req) => {
+			const profile = requireTrimmed(req.profile, "profile", "save_profile");
+			if (
+				!req.profileDraft ||
+				typeof req.profileDraft !== "object" ||
+				!req.profileDraft.config ||
+				typeof req.profileDraft.config !== "object" ||
+				Array.isArray(req.profileDraft.config)
+			) {
+				throw new RelayError("bad_request", "profileDraft es obligatorio para save_profile");
+			}
+			// Never forward `confirmation` from mobile on save_profile.
+			return {
+				profile,
+				profileDraft: req.profileDraft,
+				...(req.profileBase !== undefined ? { profileBase: req.profileBase } : {}),
+			};
+		},
+	},
+	list_sessions: {
+		redactedBlocked: true,
+		normalize: (req) => ({
+			...(req.sessionScope !== undefined ? { sessionScope: req.sessionScope } : {}),
+		}),
+	},
+	switch_session: {
+		normalize: (req) => ({ sessionId: requireTrimmed(req.sessionId, "sessionId", "switch_session") }),
+	},
+	list_jobs: { normalize: noExtraFields },
+	get_job_output: {
+		redactedBlocked: true,
+		normalize: (req) => ({ jobId: requireTrimmed(req.jobId, "jobId", "get_job_output") }),
+	},
+	cancel_job: {
+		normalize: (req) => ({ jobId: requireTrimmed(req.jobId, "jobId", "cancel_job") }),
+	},
+	get_changes: { normalize: noExtraFields },
+	get_change_diff: {
+		redactedBlocked: true,
+		normalize: (req) => {
+			const filePath = requireTrimmed(req.filePath, "filePath", "get_change_diff");
+			const rootId = optTrimmed(req.rootId);
+			return {
+				filePath,
+				...(rootId ? { rootId } : {}),
+			};
+		},
+	},
+	get_subagent_thread: {
+		redactedBlocked: true,
+		normalize: (req) => ({
+			taskId: requireTrimmed(req.taskId, "taskId", "get_subagent_thread"),
+			...(req.sinceVersion !== undefined ? { sinceVersion: req.sinceVersion } : {}),
+		}),
+	},
+	get_background_subagents: { normalize: noExtraFields },
+	set_background_subagents: {
+		normalize: (req) => {
+			if (!req.policy) throw new RelayError("bad_request", "policy es obligatorio para set_background_subagents");
+			const confirmation = optTrimmed(req.confirmation);
+			return {
+				policy: req.policy,
+				...(confirmation ? { confirmation } : {}),
+			};
+		},
+	},
+	get_update_status: { normalize: noExtraFields },
+	list_models: { normalize: noExtraFields },
+	set_model: {
+		normalize: (req) => {
+			const provider = req.provider?.trim();
+			const modelId = req.modelId?.trim();
+			if (!provider || !modelId) {
+				throw new RelayError("bad_request", "provider y modelId son obligatorios para set_model");
+			}
+			return { provider, modelId };
+		},
+	},
+	get_queue: {
+		redactedBlocked: true,
+		normalize: noExtraFields,
+	},
+	edit_queued: {
+		redactedBlocked: true,
+		normalize: (req) => ({
+			...(req.queueKind !== undefined ? { queueKind: req.queueKind } : {}),
+			...(req.queueIndex !== undefined ? { queueIndex: req.queueIndex } : {}),
+		}),
+	},
+	send_queued_now: {
+		redactedBlocked: true,
+		normalize: (req) => ({
+			...(req.queueKind !== undefined ? { queueKind: req.queueKind } : {}),
+			...(req.queueIndex !== undefined ? { queueIndex: req.queueIndex } : {}),
+		}),
+	},
+	set_effort: {
+		normalize: (req) => {
+			if (!req.effort) throw new RelayError("bad_request", "effort es obligatorio para set_effort");
+			return { effort: req.effort };
+		},
+	},
+	set_thinking: {
+		normalize: (req) => {
+			if (typeof req.enabled !== "boolean") {
+				throw new RelayError("bad_request", "enabled es obligatorio para set_thinking");
+			}
+			return { enabled: req.enabled };
+		},
+	},
+	set_agy_mode: {
+		normalize: (req) => {
+			if (!req.agyMode) throw new RelayError("bad_request", "agyMode es obligatorio para set_agy_mode");
+			return { agyMode: req.agyMode };
+		},
+	},
+	rename_session: {
+		redactedBlocked: true,
+		normalize: (req) => ({ name: requireTrimmed(req.name, "name", "rename_session") }),
+	},
+	compact_conversations: {
+		normalize: (req) => {
+			if (!Array.isArray(req.conversationIds) || req.conversationIds.length === 0) {
+				throw new RelayError("bad_request", "conversationIds es obligatorio para compact_conversations");
+			}
+			const trimmedIds: string[] = [];
+			for (const rawId of req.conversationIds) {
+				const trimmed = typeof rawId === "string" ? rawId.trim() : "";
+				if (!trimmed) {
+					throw new RelayError("bad_request", "conversationIds no puede contener identificadores vacíos");
+				}
+				trimmedIds.push(trimmed);
+			}
+			return { conversationIds: trimmedIds };
+		},
+	},
+};
 
 /** Enrutamiento de mensajes de usuario con idempotencia por `clientMsgId` (RESILIENCIA §3.2). */
 export class MessageService {
@@ -98,7 +244,13 @@ export class MessageService {
 	>();
 	private controlWaiters = new Map<
 		string,
-		{ agentId: string; resolve: (r: AgentControlResult) => void; reject: (e: Error) => void; timer: NodeJS.Timeout }
+		{
+			agentId: string;
+			appConnId?: string;
+			resolve: (r: AgentControlResult) => void;
+			reject: (e: Error) => void;
+			timer: NodeJS.Timeout;
+		}
 	>();
 	private earlierHistoryWaiters = new Map<
 		string,
@@ -219,76 +371,31 @@ export class MessageService {
 		const { hub } = this.c();
 		const conn = hub.agents.get(agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
-		conn.send(envelope("agent.abort", {}));
+		if (!conn.send(envelope("agent.abort", {}))) {
+			throw new RelayError("agent_offline", "no se pudo enviar la señal de abortar al agente");
+		}
 	}
 
-	async control(deviceId: string, req: AppAgentControl): Promise<AgentControlResult> {
+	async control(
+		deviceId: string,
+		req: AppAgentControl,
+		opts: { appConnId?: string } = {},
+	): Promise<AgentControlResult> {
 		const { repos, hub, config } = this.c();
 		const agent = repos.agents.get(req.agentId);
 		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
 		if (!agent || !machine || machine.revoked_at) throw new RelayError("not_found", "agente desconocido");
-		if (req.action === "set_permission_mode" && !req.mode) {
-			throw new RelayError("bad_request", "mode es obligatorio para set_permission_mode");
+
+		const spec = CONTROL_ACTION_SPECS[req.action];
+		if (agent.redacted === 1 && spec.redactedBlocked) {
+			throw new RelayError(
+				"unauthorized",
+				`la acción ${req.action} no está permitida en agentes redactados`,
+				"forbidden",
+			);
 		}
-		if (req.action === "set_review_mode" && typeof req.enabled !== "boolean") {
-			throw new RelayError("bad_request", "enabled es obligatorio para set_review_mode");
-		}
-		if (req.action === "cancel_subagent" && !req.taskId?.trim()) {
-			throw new RelayError("bad_request", "taskId es obligatorio para cancel_subagent");
-		}
-		if (req.action === "apply_profile" && !req.profile?.trim()) {
-			throw new RelayError("bad_request", "profile es obligatorio para apply_profile");
-		}
-		if (req.action === "save_profile") {
-			if (!req.profile?.trim()) {
-				throw new RelayError("bad_request", "profile es obligatorio para save_profile");
-			}
-			if (
-				!req.profileDraft ||
-				typeof req.profileDraft !== "object" ||
-				!req.profileDraft.config ||
-				typeof req.profileDraft.config !== "object" ||
-				Array.isArray(req.profileDraft.config)
-			) {
-				throw new RelayError("bad_request", "profileDraft es obligatorio para save_profile");
-			}
-		}
-		if (req.action === "switch_session" && !req.sessionId?.trim()) {
-			throw new RelayError("bad_request", "sessionId es obligatorio para switch_session");
-		}
-		if ((req.action === "get_job_output" || req.action === "cancel_job") && !req.jobId?.trim()) {
-			throw new RelayError("bad_request", `jobId es obligatorio para ${req.action}`);
-		}
-		if (req.action === "get_change_diff" && !req.filePath?.trim()) {
-			throw new RelayError("bad_request", "filePath es obligatorio para get_change_diff");
-		}
-		if (req.action === "get_subagent_thread" && !req.taskId?.trim()) {
-			throw new RelayError("bad_request", "taskId es obligatorio para get_subagent_thread");
-		}
-		if (req.action === "set_background_subagents" && !req.policy) {
-			throw new RelayError("bad_request", "policy es obligatorio para set_background_subagents");
-		}
-		if (req.action === "set_model" && (!req.provider?.trim() || !req.modelId?.trim())) {
-			throw new RelayError("bad_request", "provider y modelId son obligatorios para set_model");
-		}
-		if (req.action === "set_effort" && !req.effort) {
-			throw new RelayError("bad_request", "effort es obligatorio para set_effort");
-		}
-		if (req.action === "set_thinking" && typeof req.enabled !== "boolean") {
-			throw new RelayError("bad_request", "enabled es obligatorio para set_thinking");
-		}
-		if (req.action === "set_agy_mode" && !req.agyMode) {
-			throw new RelayError("bad_request", "agyMode es obligatorio para set_agy_mode");
-		}
-		if (req.action === "rename_session" && !req.name?.trim()) {
-			throw new RelayError("bad_request", "name es obligatorio para rename_session");
-		}
-		if (
-			req.action === "compact_conversations" &&
-			(!Array.isArray(req.conversationIds) || req.conversationIds.length === 0)
-		) {
-			throw new RelayError("bad_request", "conversationIds es obligatorio para compact_conversations");
-		}
+		const normalizedFields = spec.normalize(req);
+
 		const conn = hub.agents.get(req.agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
 		if (this.controlWaiters.size >= MAX_CONTROL_WAITERS) {
@@ -303,7 +410,13 @@ export class MessageService {
 				reject(new RelayError("agent_timeout", "el agente no respondió a la acción de control a tiempo"));
 			}, config.limits.userMessageTimeoutMs);
 			timer.unref();
-			this.controlWaiters.set(k, { agentId: req.agentId, resolve, reject, timer });
+			this.controlWaiters.set(k, {
+				agentId: req.agentId,
+				...(opts.appConnId ? { appConnId: opts.appConnId } : {}),
+				resolve,
+				reject,
+				timer,
+			});
 		});
 
 		const ok = conn.send(
@@ -313,34 +426,7 @@ export class MessageService {
 					reqId,
 					deviceId,
 					action: req.action,
-					...(req.mode !== undefined ? { mode: req.mode } : {}),
-					...(req.enabled !== undefined ? { enabled: req.enabled } : {}),
-					...(req.scope !== undefined ? { scope: req.scope } : {}),
-					...(req.taskId?.trim() ? { taskId: req.taskId.trim() } : {}),
-					...(req.profile?.trim() ? { profile: req.profile.trim() } : {}),
-					...(req.profileMode !== undefined ? { profileMode: req.profileMode } : {}),
-					...(req.profileDraft !== undefined ? { profileDraft: req.profileDraft } : {}),
-					...(req.profileBase !== undefined ? { profileBase: req.profileBase } : {}),
-					...(req.action !== "save_profile" && req.confirmation?.trim()
-						? { confirmation: req.confirmation.trim() }
-						: {}),
-					...(req.sessionScope !== undefined ? { sessionScope: req.sessionScope } : {}),
-					...(req.sessionId?.trim() ? { sessionId: req.sessionId.trim() } : {}),
-					...(req.jobId?.trim() ? { jobId: req.jobId.trim() } : {}),
-					...(req.rootId?.trim() ? { rootId: req.rootId.trim() } : {}),
-					...(req.filePath?.trim() ? { filePath: req.filePath.trim() } : {}),
-					...(req.sinceVersion !== undefined ? { sinceVersion: req.sinceVersion } : {}),
-					...(req.policy !== undefined ? { policy: req.policy } : {}),
-					...(req.provider?.trim() ? { provider: req.provider.trim() } : {}),
-					...(req.modelId?.trim() ? { modelId: req.modelId.trim() } : {}),
-					...(req.queueKind !== undefined ? { queueKind: req.queueKind } : {}),
-					...(req.queueIndex !== undefined ? { queueIndex: req.queueIndex } : {}),
-					...(req.effort !== undefined ? { effort: req.effort } : {}),
-					...(req.agyMode !== undefined ? { agyMode: req.agyMode } : {}),
-					...(req.name?.trim() ? { name: req.name.trim() } : {}),
-					...(Array.isArray(req.conversationIds) && req.conversationIds.length > 0
-						? { conversationIds: req.conversationIds }
-						: {}),
+					...normalizedFields,
 				},
 				{ id: ulid() },
 			),
@@ -380,6 +466,9 @@ export class MessageService {
 		const agent = repos.agents.get(opts.agentId);
 		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
 		if (!agent || !machine || machine.revoked_at) throw new RelayError("not_found", "agente desconocido");
+		if (agent.redacted === 1) {
+			throw new RelayError("unauthorized", "historial anterior no permitido en agentes redactados", "forbidden");
+		}
 		const conn = hub.agents.get(opts.agentId);
 		if (!conn) return null;
 		if (this.earlierHistoryWaiters.size >= MAX_EARLIER_HISTORY_WAITERS) {
@@ -388,7 +477,7 @@ export class MessageService {
 
 		const reqId = ulid();
 		const k = this.key(opts.agentId, reqId);
-		const limit = Math.min(Math.max(1, opts.limit ?? 50), MAX_EARLIER_HISTORY_ENTRIES);
+		const limit = Math.min(Math.max(1, opts.limit ?? DEFAULT_OLDER_LIMIT), MAX_OLDER_LIMIT);
 		const timeoutMs = opts.timeoutMs ?? EARLIER_HISTORY_TIMEOUT_MS;
 		const p = new Promise<AgentHistoryEarlierResult | null>((resolve, reject) => {
 			const timer = setTimeout(() => {
@@ -436,6 +525,13 @@ export class MessageService {
 	}
 
 	onAppDisconnected(appConnId: string): void {
+		const err = new RelayError("agent_offline", "la app se desconectó");
+		for (const [k, w] of this.controlWaiters) {
+			if (w.appConnId !== appConnId) continue;
+			clearTimeout(w.timer);
+			this.controlWaiters.delete(k);
+			w.reject(err);
+		}
 		for (const [k, w] of this.earlierHistoryWaiters) {
 			if (w.appConnId !== appConnId) continue;
 			clearTimeout(w.timer);

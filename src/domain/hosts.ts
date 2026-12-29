@@ -14,34 +14,53 @@ import { MINUTE } from "../util/time.js";
 import type { AppConn, HostConn } from "../ws/conn.js";
 
 const INITIAL_PROMPT_TTL_MS = MINUTE;
-const MAX_TUNNEL_STREAMS = 16;
+const MAX_TUNNEL_STREAMS = 8;
 const MAX_TUNNEL_STREAM_BYTES = 10 * 1024 * 1024;
+const MAX_TUNNEL_TOTAL_BYTES = 32 * 1024 * 1024;
 const TUNNEL_STREAM_TIMEOUT_MS = 30_000;
 const MAX_PENDING_REQUESTS = 512;
 const MAX_HELD_PROMPTS = 1_024;
 const MAX_UNCLAIMED_SPAWNS = 1_024;
 
-export const APP_HOST_RPC_TYPES = new Set([
-	"host.list_dirs",
-	"host.herdr_layout",
-	"host.spawn",
-	"host.kill",
-	"host.git_diff",
-	"host.git_discard",
-	"host.file_export",
-	"host.files.list",
-	"host.file.read",
-	"host.term.snapshot",
-	"host.term.input",
-	"host.worktree.remove",
-	"host.memory.query",
-	"host.gentle_sessions",
-	"host.gentle_bots",
-	"host.agy_catalog",
-	"host.agy_artifacts",
-]);
+export interface HostRpcSpec {
+	/** Whether authenticated mobile apps can forward this RPC directly over `/ws/app`. */
+	readonly appAllowed: boolean;
+	/** Timeout multiplier applied to `config.limits.hostRequestTimeoutMs`. */
+	readonly timeoutMultiplier: number;
+	/** Expected non-error reply envelope `t` returned by `rp-host`. */
+	readonly replyType: string;
+}
 
-type HostRequestResult = { ok: true; d: any } | { ok: false; code: string; message: string };
+/** Single source of truth for host RPC routing, timeout multipliers, and expected reply types. */
+export const HOST_RPC_SPECS: Readonly<Record<string, HostRpcSpec>> = {
+	"host.list_dirs": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.dirs" },
+	"host.herdr_layout": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.herdr_layout.result" },
+	"host.herdr_close": { appAllowed: false, timeoutMultiplier: 1, replyType: "host.herdr_closed" },
+	"host.spawn": { appAllowed: true, timeoutMultiplier: 2, replyType: "host.spawned" },
+	"host.kill": { appAllowed: true, timeoutMultiplier: 1, replyType: "ack" },
+	"host.git_diff": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.git_diff.result" },
+	"host.git_discard": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.git_discard.result" },
+	"host.file_export": { appAllowed: true, timeoutMultiplier: 2, replyType: "host.file_export.result" },
+	"host.files.list": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.files.list.result" },
+	"host.file.read": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.file.read.result" },
+	"host.term.snapshot": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.term.snapshot.result" },
+	"host.term.input": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.term.input.result" },
+	"host.tunnel.http.req": { appAllowed: false, timeoutMultiplier: 2, replyType: "host.tunnel.http.res" },
+	"host.worktree.remove": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.worktree.remove.result" },
+	"host.memory.query": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.memory.result" },
+	"host.gentle_sessions": { appAllowed: true, timeoutMultiplier: 2, replyType: "host.gentle_sessions.result" },
+	"host.gentle_bots": { appAllowed: true, timeoutMultiplier: 2, replyType: "host.gentle_bots.result" },
+	"host.agy_catalog": { appAllowed: true, timeoutMultiplier: 2, replyType: "host.agy_catalog.result" },
+	"host.agy_artifacts": { appAllowed: true, timeoutMultiplier: 1, replyType: "host.agy_artifacts.result" },
+};
+
+export const APP_HOST_RPC_TYPES = new Set(
+	Object.entries(HOST_RPC_SPECS)
+		.filter(([, spec]) => spec.appAllowed)
+		.map(([rpcType]) => rpcType),
+);
+
+export type HostRequestResult<T = unknown> = { ok: true; d: T } | { ok: false; code: string; message: string };
 
 interface PendingTunnelStream {
 	machineId: string;
@@ -74,33 +93,11 @@ interface HeldPrompt {
 	expires: number;
 }
 
-/** Multiplicador del tiempo de espera por tipo (crear un agente tarda más que listar carpetas). */
-const HOST_FORWARD: Record<string, number> = {
-	"host.list_dirs": 1,
-	"host.herdr_layout": 1,
-	"host.herdr_close": 1,
-	"host.spawn": 2,
-	"host.kill": 1,
-	"host.git_diff": 1,
-	"host.git_discard": 1,
-	"host.file_export": 2,
-	"host.files.list": 1,
-	"host.file.read": 1,
-	"host.term.snapshot": 1,
-	"host.term.input": 1,
-	"host.tunnel.http.req": 2,
-	"host.worktree.remove": 1,
-	"host.memory.query": 1,
-	"host.gentle_sessions": 2,
-	"host.gentle_bots": 2,
-	"host.agy_catalog": 2,
-	"host.agy_artifacts": 1,
-};
-
 /** `rp-host` (PROTOCOLO §9): enrutamiento `host.*` app ⇄ host e `initialPrompt` retenido 60 s. */
 export class HostService {
 	private pending = new Map<string, PendingReq>();
 	private tunnelStreams = new Map<string, PendingTunnelStream>();
+	private tunnelBufferedBytes = 0;
 	/** `machineId\0spawnId` → texto inicial a entregar al primer `agent.hello` con ese spawnId */
 	private held = new Map<string, HeldPrompt>();
 	/** hello de un agente con spawnId visto antes de que el host confirmara `host.spawned` */
@@ -162,6 +159,15 @@ export class HostService {
 		}
 	}
 
+	private releaseTunnelStream(streamKey: string, stream: PendingTunnelStream): void {
+		clearTimeout(stream.timer);
+		stream.onCleanup?.();
+		this.tunnelStreams.delete(streamKey);
+		this.tunnelBufferedBytes = Math.max(0, this.tunnelBufferedBytes - stream.totalBytes);
+		stream.chunks.length = 0;
+		stream.totalBytes = 0;
+	}
+
 	private cancelPending(predicate: (req: PendingReq) => boolean, message: string): void {
 		for (const [id, p] of this.pending) {
 			if (!predicate(p)) continue;
@@ -203,15 +209,13 @@ export class HostService {
 			}
 			const reqId = ulid();
 			id = reqId;
-			timer = setTimeout(
-				() => {
-					const active = this.pending.get(reqId);
-					if (active?.signal && active.onAbort) active.signal.removeEventListener("abort", active.onAbort);
-					this.pending.delete(reqId);
-					opts.onFailure(ErrorCode.Timeout, "el host no respondió a tiempo");
-				},
-				(HOST_FORWARD[opts.t] ?? 1) * this.c().config.limits.hostRequestTimeoutMs,
-			);
+			const multiplier = HOST_RPC_SPECS[opts.t]?.timeoutMultiplier ?? 1;
+			timer = setTimeout(() => {
+				const active = this.pending.get(reqId);
+				if (active?.signal && active.onAbort) active.signal.removeEventListener("abort", active.onAbort);
+				this.pending.delete(reqId);
+				opts.onFailure(ErrorCode.Timeout, "el host no respondió a tiempo");
+			}, multiplier * this.c().config.limits.hostRequestTimeoutMs);
 			timer.unref();
 			if (opts.signal) {
 				onAbort = () => {
@@ -297,14 +301,19 @@ export class HostService {
 	}
 
 	/** Sends an RPC initiated by the relay and resolves every failure as a result. */
-	request(machineId: string, t: string, d: any, opts?: { signal?: AbortSignal }): Promise<HostRequestResult> {
+	request<T = unknown>(
+		machineId: string,
+		t: string,
+		d: unknown,
+		opts?: { signal?: AbortSignal },
+	): Promise<HostRequestResult<T>> {
 		return new Promise((resolve) => {
 			this.dispatchPending({
 				machineId,
 				t,
 				body: d,
 				signal: opts?.signal,
-				resolve,
+				resolve: resolve as (result: HostRequestResult) => void,
 				onFailure: (code, message) => resolve({ ok: false, code, message }),
 			});
 		});
@@ -315,23 +324,22 @@ export class HostService {
 		const stream = this.tunnelStreams.get(streamKey);
 		if (!stream || stream.hostConn !== conn) return;
 		if (chunk.seq !== stream.expectedSeq) {
-			clearTimeout(stream.timer);
-			stream.onCleanup?.();
-			this.tunnelStreams.delete(streamKey);
+			this.releaseTunnelStream(streamKey, stream);
 			stream.resolve({ ok: false, code: ErrorCode.Internal, message: "orden de chunks de preview inválido" });
 			return;
 		}
 		const buf = chunk.dataBase64 ? Buffer.from(chunk.dataBase64, "base64") : Buffer.alloc(0);
-		if (stream.totalBytes + buf.length > MAX_TUNNEL_STREAM_BYTES) {
-			clearTimeout(stream.timer);
-			stream.onCleanup?.();
-			this.tunnelStreams.delete(streamKey);
+		if (
+			stream.totalBytes + buf.length > MAX_TUNNEL_STREAM_BYTES ||
+			this.tunnelBufferedBytes + buf.length > MAX_TUNNEL_TOTAL_BYTES
+		) {
+			this.releaseTunnelStream(streamKey, stream);
 			stream.resolve({
 				ok: true,
 				d: {
 					status: 413,
 					headers: { "content-type": "text/plain; charset=utf-8" },
-					error: "Preview response exceeds 10 MiB tunnel limit",
+					error: "Preview response exceeds tunnel buffer limit",
 				},
 			});
 			return;
@@ -339,19 +347,17 @@ export class HostService {
 		if (buf.length > 0) {
 			stream.chunks.push(buf);
 			stream.totalBytes += buf.length;
+			this.tunnelBufferedBytes += buf.length;
 		}
 		stream.expectedSeq += 1;
 		if (chunk.done) {
-			clearTimeout(stream.timer);
-			stream.onCleanup?.();
-			this.tunnelStreams.delete(streamKey);
+			const bodyBuffer = stream.chunks.length > 0 ? Buffer.concat(stream.chunks, stream.totalBytes) : Buffer.alloc(0);
+			const status = stream.status;
+			const headers = stream.headers;
+			this.releaseTunnelStream(streamKey, stream);
 			stream.resolve({
 				ok: true,
-				d: {
-					status: stream.status,
-					headers: stream.headers,
-					bodyBuffer: stream.chunks.length > 0 ? Buffer.concat(stream.chunks, stream.totalBytes) : Buffer.alloc(0),
-				},
+				d: { status, headers, bodyBuffer },
 			});
 		}
 	}
@@ -359,9 +365,7 @@ export class HostService {
 	private cancelTunnelStreams(pred: (s: PendingTunnelStream) => boolean, msg: string): void {
 		for (const [k, s] of this.tunnelStreams) {
 			if (!pred(s)) continue;
-			clearTimeout(s.timer);
-			s.onCleanup?.();
-			this.tunnelStreams.delete(k);
+			this.releaseTunnelStream(k, s);
 			s.resolve({ ok: false, code: ErrorCode.HostOffline, message: msg });
 		}
 	}
@@ -374,6 +378,22 @@ export class HostService {
 		clearTimeout(p.timer);
 		if (p.signal && p.onAbort) p.signal.removeEventListener("abort", p.onAbort);
 		this.pending.delete(env.re);
+
+		const expectedReplyType = HOST_RPC_SPECS[p.requestType]?.replyType;
+		if (env.t !== "error" && (!expectedReplyType || env.t !== expectedReplyType)) {
+			const errCode = env.t === "host.file_export.result" ? ErrorCode.NotFound : ErrorCode.Internal;
+			this.c().log.warn(
+				{ machineId: conn.machineId, requestType: p.requestType, expectedReplyType, gotType: env.t },
+				"host devolvió un tipo de respuesta inesperado",
+			);
+			if (p.resolve) {
+				p.resolve({ ok: false, code: errCode, message: "tipo de respuesta del host inesperado" });
+			} else {
+				p.conn?.send(errorEnvelope(errCode, "tipo de respuesta del host inesperado", p.reqEnvId ?? env.re));
+			}
+			return;
+		}
+
 		if (p.resolve) {
 			if (env.t === "error") {
 				const error = env.d as { code?: unknown; message?: unknown };
@@ -405,8 +425,7 @@ export class HostService {
 				const timer = setTimeout(() => {
 					const active = this.tunnelStreams.get(streamKey);
 					if (!active) return;
-					active.onCleanup?.();
-					this.tunnelStreams.delete(streamKey);
+					this.releaseTunnelStream(streamKey, active);
 					active.resolve({ ok: false, code: ErrorCode.Timeout, message: "timeout recibiendo stream del host" });
 				}, TUNNEL_STREAM_TIMEOUT_MS);
 				timer.unref();
@@ -414,8 +433,7 @@ export class HostService {
 					onStreamAbort = () => {
 						const active = this.tunnelStreams.get(streamKey);
 						if (!active) return;
-						clearTimeout(active.timer);
-						this.tunnelStreams.delete(streamKey);
+						this.releaseTunnelStream(streamKey, active);
 						active.resolve({ ok: false, code: ErrorCode.Timeout, message: "stream cancelado por el cliente" });
 					};
 					p.signal.addEventListener("abort", onStreamAbort, { once: true });

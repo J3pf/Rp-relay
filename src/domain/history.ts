@@ -1,13 +1,15 @@
-import type { Entry } from "@j3pf/rp-protocol";
+import type { AgentHistoryEarlierResult, Entry } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
 import type { EventRow } from "../db/repos/events.js";
+import { RelayError } from "../util/errors.js";
 
-const FRAME_BUDGET = 900_000; // por debajo del máx. de 1 MiB por frame
-const TAIL_PAGE_BYTE_BUDGET = 180_000; // ventana móvil rápida (~180 KB) cuando el cliente pagina
+export const FRAME_BUDGET = 900_000; // por debajo del máx. de 1 MiB por frame
+export const TAIL_PAGE_BYTE_BUDGET = 180_000; // ventana móvil rápida (~180 KB) cuando el cliente pagina
 const ENVELOPE_BASE_BYTES = 24;
 const EVENT_ROW_OVERHEAD_BYTES = 32;
-const DEFAULT_OLDER_LIMIT = 50;
-const MAX_OLDER_LIMIT = 200;
+export const DEFAULT_OLDER_LIMIT = 50;
+export const MAX_OLDER_LIMIT = 200;
+const MAX_CURSOR_LEN = 256;
 
 export interface HistoryResult {
 	agentId: string;
@@ -43,6 +45,116 @@ export interface HistoryPageResult {
 	historyBefore?: string | null;
 }
 
+export function emptyHistoryPage(
+	agentId: string,
+	epoch: string | null,
+	opts: {
+		oldestEntryIndex?: number | null;
+		hasEarlierHistory?: boolean;
+		historyBefore?: string | null;
+	} = {},
+): HistoryPageResult {
+	return {
+		agentId,
+		epoch,
+		entries: [],
+		events: [],
+		hasMoreOlder: false,
+		oldestSeq: null,
+		oldestEntryIndex: opts.oldestEntryIndex ?? null,
+		...(opts.hasEarlierHistory !== undefined ? { hasEarlierHistory: opts.hasEarlierHistory } : {}),
+		...(opts.historyBefore !== undefined ? { historyBefore: opts.historyBefore } : {}),
+	};
+}
+
+/**
+ * Constructs a bounded placeholder copy of an oversized `Entry` using ONLY whitelisted fields
+ * (`eid`, `kind`, `at`, `msg`) and verifies the resulting serialized JSON fits within `maxBytes`.
+ */
+export function buildBoundedEntry(candidate: Entry, maxBytes = FRAME_BUDGET): Entry {
+	const rawMsg =
+		candidate.msg && typeof candidate.msg === "object" && !Array.isArray(candidate.msg)
+			? (candidate.msg as Record<string, unknown>)
+			: null;
+	const role =
+		rawMsg && typeof rawMsg.role === "string" && rawMsg.role.length > 0 ? rawMsg.role.slice(0, 64) : undefined;
+	const safeEid = typeof candidate.eid === "string" ? candidate.eid.slice(0, MAX_CURSOR_LEN) : "";
+	const safeAt = typeof candidate.at === "number" && Number.isFinite(candidate.at) ? candidate.at : 0;
+	const bounded: Entry = {
+		eid: safeEid,
+		kind: candidate.kind,
+		at: safeAt,
+		msg: {
+			...(role ? { role } : {}),
+			truncated: true,
+			content: [{ type: "text", text: "[contenido truncado por tamaño]" }],
+		},
+	};
+	if (Buffer.byteLength(JSON.stringify(bounded), "utf8") + 1 <= maxBytes) {
+		return bounded;
+	}
+	return {
+		eid: safeEid.slice(0, 64),
+		kind: candidate.kind,
+		at: safeAt,
+		msg: { truncated: true, content: [{ type: "text", text: "[truncado]" }] },
+	};
+}
+
+/** Caps an agent's pre-compaction earlier history response to fit mobile and WS frame budgets. */
+export function capEarlierHistoryResult(result: AgentHistoryEarlierResult): AgentHistoryEarlierResult {
+	const raw = Array.isArray(result.entries) ? result.entries : [];
+	const cappedByCount = raw.length > MAX_OLDER_LIMIT ? raw.slice(raw.length - MAX_OLDER_LIMIT) : raw;
+	const trimmedByCount = cappedByCount.length < raw.length;
+	let trimmedByBytes = false;
+	let totalBytes = 0;
+	let startIdx = cappedByCount.length;
+	let singleBoundedEntry: Entry | null = null;
+	for (let i = cappedByCount.length - 1; i >= 0; i--) {
+		const candidate = cappedByCount[i]!;
+		const size = Buffer.byteLength(JSON.stringify(candidate), "utf8") + 1;
+		if (totalBytes + size > TAIL_PAGE_BYTE_BUDGET) {
+			if (startIdx === cappedByCount.length) {
+				if (size <= FRAME_BUDGET) {
+					totalBytes += size;
+					startIdx = i;
+				} else {
+					singleBoundedEntry = buildBoundedEntry(candidate, FRAME_BUDGET);
+					startIdx = i;
+				}
+				if (i > 0) trimmedByBytes = true;
+			} else {
+				trimmedByBytes = true;
+			}
+			break;
+		}
+		totalBytes += size;
+		startIdx = i;
+	}
+	const entries: Entry[] = singleBoundedEntry ? [singleBoundedEntry] : cappedByCount.slice(startIdx);
+	const trimmed = trimmedByCount || trimmedByBytes;
+	if (trimmed) {
+		const oldestOriginalEid = entries.length > 0 ? cappedByCount[startIdx]?.eid : undefined;
+		const nextCursor =
+			typeof oldestOriginalEid === "string" &&
+			oldestOriginalEid.length > 0 &&
+			oldestOriginalEid.length <= MAX_CURSOR_LEN
+				? oldestOriginalEid
+				: null;
+		return {
+			...result,
+			entries,
+			hasMore: entries.length > 0 && nextCursor !== null,
+			historyBefore: nextCursor,
+		};
+	}
+	return {
+		...result,
+		entries,
+		historyBefore: result.historyBefore ?? null,
+	};
+}
+
 function resolveEarlierHistory(
 	snapPayload: { entries: unknown[]; truncated?: boolean; historyBefore?: string | null },
 	liveAgentOnline: boolean,
@@ -50,11 +162,16 @@ function resolveEarlierHistory(
 ): { hasEarlierHistory?: boolean; historyBefore?: string | null } {
 	if (entryStart !== 0 || !snapPayload.truncated || !liveAgentOnline) return {};
 	const explicit =
-		typeof snapPayload.historyBefore === "string" && snapPayload.historyBefore.length > 0
-			? snapPayload.historyBefore.slice(0, 256)
+		typeof snapPayload.historyBefore === "string" &&
+		snapPayload.historyBefore.length > 0 &&
+		snapPayload.historyBefore.length <= MAX_CURSOR_LEN
+			? snapPayload.historyBefore
 			: null;
 	const oldest = (snapPayload.entries as Entry[])[0];
-	const fallback = oldest && typeof oldest.eid === "string" && oldest.eid.length > 0 ? oldest.eid.slice(0, 256) : null;
+	const fallback =
+		oldest && typeof oldest.eid === "string" && oldest.eid.length > 0 && oldest.eid.length <= MAX_CURSOR_LEN
+			? oldest.eid
+			: null;
 	const cursor = explicit ?? fallback;
 	if (!cursor) return {};
 	return { hasEarlierHistory: true, historyBefore: cursor };
@@ -74,13 +191,21 @@ function takeTailEntries(
 	let totalBytes = initialBytes;
 	let taken = 0;
 	let entryStart = endExclusive;
+	let singleBounded: Entry | null = null;
 	for (let i = endExclusive - 1; i >= 0 && taken < maxCount; i--) {
-		const size = Buffer.byteLength(JSON.stringify(rawEntries[i]), "utf8") + 1;
+		const candidate = rawEntries[i]!;
+		const size = Buffer.byteLength(JSON.stringify(candidate), "utf8") + 1;
 		if (totalBytes + size > byteBudget) {
-			if (taken === 0 && allowSingleOversize && initialBytes + size <= FRAME_BUDGET) {
-				totalBytes += size;
-				entryStart = i;
-				taken++;
+			if (taken === 0 && allowSingleOversize) {
+				if (initialBytes + size <= FRAME_BUDGET) {
+					totalBytes += size;
+					entryStart = i;
+					taken++;
+				} else {
+					singleBounded = buildBoundedEntry(candidate, Math.max(256, FRAME_BUDGET - initialBytes));
+					entryStart = i;
+					taken++;
+				}
 			}
 			break;
 		}
@@ -89,7 +214,7 @@ function takeTailEntries(
 		taken++;
 	}
 	return {
-		entries: taken > 0 ? rawEntries.slice(entryStart, endExclusive) : [],
+		entries: singleBounded ? [singleBounded] : taken > 0 ? rawEntries.slice(entryStart, endExclusive) : [],
 		entryStart,
 	};
 }
@@ -217,6 +342,10 @@ export class HistoryService {
 			}
 		}
 
+		if (kept.length === 0 && oldestSeq === null && oldestEntryIndex === null) {
+			hasMoreOlder = false;
+		}
+
 		const events = parseEventRows(kept);
 		const out: HistoryResult = {
 			agentId,
@@ -239,15 +368,7 @@ export class HistoryService {
 		const a = repos.agents.get(agentId)!;
 		const cur = a.epoch;
 		if (opts.epoch !== undefined && opts.epoch !== null && opts.epoch !== cur) {
-			return {
-				agentId,
-				epoch: cur,
-				entries: [],
-				events: [],
-				hasMoreOlder: false,
-				oldestSeq: null,
-				oldestEntryIndex: null,
-			};
+			return emptyHistoryPage(agentId, cur);
 		}
 
 		const limit = Math.min(Math.max(1, opts.limit ?? DEFAULT_OLDER_LIMIT), MAX_OLDER_LIMIT);
@@ -317,15 +438,7 @@ export class HistoryService {
 		if (opts.beforeEntryIndex !== undefined && opts.beforeEntryIndex !== null && opts.beforeEntryIndex > 0) {
 			const snap = repos.events.snapshot(agentId, cur);
 			if (!snap) {
-				return {
-					agentId,
-					epoch: cur,
-					entries: [],
-					events: [],
-					hasMoreOlder: false,
-					oldestSeq: null,
-					oldestEntryIndex: 0,
-				};
+				return emptyHistoryPage(agentId, cur, { oldestEntryIndex: 0 });
 			}
 			const rawEntries = snap.payload.entries as Entry[];
 			const endExclusive = Math.min(opts.beforeEntryIndex, rawEntries.length);
@@ -351,14 +464,67 @@ export class HistoryService {
 			};
 		}
 
+		return emptyHistoryPage(agentId, cur);
+	}
+
+	/**
+	 * Orchestrates `beforeCursor` pre-compaction history paging against the live agent,
+	 * re-checking epoch post-await and propagating agent-reported errors when no entries were returned.
+	 */
+	async buildEarlierPage(
+		deviceId: string,
+		opts: {
+			agentId: string;
+			epoch?: string | null;
+			beforeCursor: string;
+			limit?: number | null;
+			appConnId?: string;
+		},
+	): Promise<HistoryPageResult> {
+		const { repos, messages } = this.c();
+		const a = repos.agents.get(opts.agentId);
+		const m = a ? repos.machines.get(a.machine_id) : undefined;
+		if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
+
+		if (opts.epoch !== undefined && opts.epoch !== null && opts.epoch !== a.epoch) {
+			return emptyHistoryPage(opts.agentId, a.epoch, { hasEarlierHistory: false, historyBefore: null });
+		}
+
+		const preEpoch = a.epoch;
+		const result = await messages.requestEarlierHistory(deviceId, {
+			agentId: opts.agentId,
+			beforeCursor: opts.beforeCursor,
+			limit: opts.limit ?? null,
+			appConnId: opts.appConnId,
+		});
+
+		const latestAgent = repos.agents.get(opts.agentId);
+		if (!latestAgent || latestAgent.epoch !== preEpoch) {
+			return emptyHistoryPage(opts.agentId, latestAgent?.epoch ?? null, {
+				hasEarlierHistory: false,
+				historyBefore: null,
+			});
+		}
+		if (!result) {
+			return emptyHistoryPage(opts.agentId, latestAgent.epoch, {
+				oldestEntryIndex: 0,
+				hasEarlierHistory: false,
+				historyBefore: null,
+			});
+		}
+		if (result.error && result.entries.length === 0) {
+			throw new RelayError("internal", result.error);
+		}
 		return {
-			agentId,
-			epoch: cur,
-			entries: [],
+			agentId: opts.agentId,
+			epoch: latestAgent.epoch,
+			entries: result.entries,
 			events: [],
 			hasMoreOlder: false,
 			oldestSeq: null,
-			oldestEntryIndex: null,
+			oldestEntryIndex: 0,
+			hasEarlierHistory: result.hasMore,
+			historyBefore: result.historyBefore ?? null,
 		};
 	}
 }

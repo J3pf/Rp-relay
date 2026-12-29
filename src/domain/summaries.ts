@@ -7,7 +7,6 @@ import type {
 	MachineSummary,
 	Prompt,
 	PromptOpen,
-	PromptSealedView,
 } from "@j3pf/rp-protocol";
 import { CAP_ENC, carriesSealedText, truncatePreview } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
@@ -215,7 +214,7 @@ export class Summaries {
 			agentLabel: a ? this.agentLabel(a, namesForMachine) : agentDisplayName({ id: p.agent_id }),
 		};
 		if (a?.redacted === 1) {
-			return withoutSealedContent(prompt as unknown as Record<string, unknown>) as unknown as Prompt;
+			return withoutSealedContent(prompt);
 		}
 		return prompt;
 	}
@@ -321,24 +320,44 @@ export function toDirectAgentSummary(s: AgentSummary): AgentSummary {
 	return { ...s, lastMessagePreview: isWorking ? s.lastMessagePreview : null };
 }
 
+type SealablePromptLike = {
+	title?: unknown;
+	message?: unknown;
+	options?: unknown;
+	questions?: unknown;
+	allowFreeText?: unknown;
+	redacted?: unknown;
+	push?: unknown;
+	sealedViews?: unknown;
+	tool?: unknown;
+	placeholder?: unknown;
+	sealedFor?: unknown;
+	context?: unknown;
+	agentLabel?: unknown;
+	[key: string]: unknown;
+};
+
 /** Variante sin contenido para quien no puede abrir el contenido sellado (PROTOCOLO-V2 §11). */
-export function withoutSealedContent<T extends Record<string, unknown>>(p: T): T {
-	const copy: Record<string, unknown> = { ...p };
-	delete copy.push;
-	delete copy.sealedViews;
-	delete copy.tool;
-	delete copy.placeholder;
-	delete copy.sealedFor;
-	delete copy.context;
-	return {
-		...copy,
-		title: typeof copy.agentLabel === "string" ? copy.agentLabel : "",
+export function withoutSealedContent<T extends SealablePromptLike>(p: T): T {
+	const {
+		push: _push,
+		sealedViews: _sealedViews,
+		tool: _tool,
+		placeholder: _placeholder,
+		sealedFor: _sealedFor,
+		context: _context,
+		...rest
+	} = p;
+	const redacted: SealablePromptLike = {
+		...rest,
+		title: typeof p.agentLabel === "string" ? p.agentLabel : "",
 		message: null,
 		options: [],
 		questions: null,
 		allowFreeText: false,
 		redacted: true,
-	} as unknown as T;
+	};
+	return redacted as T;
 }
 
 /** Proyecta un prompt abierto para un dispositivo concreto: siempre quita `push[]` y `sealedViews[]`, y redacta sellados ajenos. */
@@ -347,19 +366,16 @@ export function projectPromptForViewer(
 	viewer: { deviceId: string; enc1: boolean },
 	opts?: { redacted?: boolean },
 ): Prompt {
-	const copy: Record<string, unknown> = { ...(prompt as unknown as Record<string, unknown>) };
-	const rawViews = Array.isArray(copy.sealedViews) ? (copy.sealedViews as PromptSealedView[]) : null;
-	delete copy.push;
-	delete copy.sealedViews;
-	if (opts?.redacted || copy.redacted === true) {
-		return withoutSealedContent(copy) as unknown as Prompt;
+	const { push: _push, sealedViews, ...base } = prompt;
+	if (opts?.redacted || base.redacted === true) {
+		return withoutSealedContent(base);
 	}
-	if (rawViews && rawViews.length > 0) {
+	if (Array.isArray(sealedViews) && sealedViews.length > 0) {
 		if (viewer.enc1) {
-			const match = rawViews.find((v) => v && v.deviceId === viewer.deviceId);
+			const match = sealedViews.find((v) => Boolean(v && v.deviceId === viewer.deviceId));
 			if (match) {
-				const projected: Record<string, unknown> = {
-					...copy,
+				const projected: Prompt = {
+					...base,
 					sealedFor: viewer.deviceId,
 					title: match.title,
 				};
@@ -372,16 +388,25 @@ export function projectPromptForViewer(
 				if (match.questions !== undefined) projected.questions = match.questions;
 				else delete projected.questions;
 				if (match.allowFreeText !== undefined) projected.allowFreeText = match.allowFreeText;
-				return projected as unknown as Prompt;
+				return projected;
 			}
 		}
-		return withoutSealedContent(copy) as unknown as Prompt;
+		return withoutSealedContent(base);
 	}
-	const carried = carriesSealedText(copy as Parameters<typeof carriesSealedText>[0]);
-	if (!carried) return copy as unknown as Prompt;
-	const sealedFor = typeof copy.sealedFor === "string" ? copy.sealedFor : null;
+	if (
+		!carriesSealedText({
+			title: base.title,
+			message: base.message,
+			context: base.context,
+			options: base.options,
+			questions: base.questions ?? undefined,
+		})
+	) {
+		return base;
+	}
+	const sealedFor = typeof base.sealedFor === "string" ? base.sealedFor : null;
 	if (sealedFor && viewer.enc1 && viewer.deviceId === sealedFor) {
-		return copy as unknown as Prompt;
+		return base;
 	}
-	return withoutSealedContent(copy) as unknown as Prompt;
+	return withoutSealedContent(base);
 }

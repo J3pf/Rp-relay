@@ -1,4 +1,4 @@
-import { AgentMessageReq, Id, PromptAnswerReq } from "@j3pf/rp-protocol";
+import { AgentMessageReq, Id, PromptAnswerReq, PromptState, validateSchema } from "@j3pf/rp-protocol";
 import { Type } from "@sinclair/typebox";
 import type { Ctx } from "../../context.js";
 import { RelayError } from "../../util/errors.js";
@@ -48,9 +48,7 @@ export function registerAgents(app: TypeBoxFastifyInstance, c: () => Ctx, auth: 
 		async (req) => {
 			const { repos, summaries } = c();
 			const states = (req.query.state ?? "open").split(",").map((s) => s.trim());
-			const valid = states.filter((s): s is "open" | "answered" | "resolved" | "cancelled" | "expired" =>
-				["open", "answered", "resolved", "cancelled", "expired"].includes(s),
-			);
+			const valid = states.filter((s): s is PromptState => validateSchema(PromptState, s).ok);
 			if (valid.length === 0) throw new RelayError("bad_request", "state inválido");
 			const viewer = { deviceId: req.device!.id, enc1: Boolean(req.device!.pubkey) };
 			return { prompts: summaries.prompts(repos.prompts.list(valid), viewer) };

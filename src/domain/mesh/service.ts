@@ -13,14 +13,12 @@ const MAX_SEEN_MESSAGES = 20_000;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_MATERIALIZED_AGENTS = 2_000;
 const MAX_NODE_META = 2_000;
-const MAX_SUBAGENTS_PER_AGENT = 200;
 
 type CachedSnapshot = { snapshot: MeshSnapshot; generatedAt: number };
 type CachedNodeMeta = { name: string; groupId: string | null };
-type MaterializedAgentEvents = {
+type MaterializedAgentTodos = {
 	epoch: string;
 	todos?: TodoTask[];
-	subagents: Map<string, SubagentUpdateEvent>;
 };
 
 type CommProjectionAgent = {
@@ -73,7 +71,7 @@ export function buildCommView(
 export class MeshService {
 	private cache = new Map<string | null, CachedSnapshot>();
 	private nodeMeta = new Map<string, CachedNodeMeta>();
-	private agentEvents = new Map<string, MaterializedAgentEvents>();
+	private agentTodos = new Map<string, MaterializedAgentTodos>();
 	private updateTimer: NodeJS.Timeout | undefined;
 	private activeExpiryTimer: NodeJS.Timeout | undefined;
 	private lastUpdateAt = 0;
@@ -98,42 +96,26 @@ export class MeshService {
 
 	/** Incrementally updates materialized todo/subagent state for already-hydrated agents. */
 	onEvent(agentId: string, epoch: string, event: { type: string; [key: string]: unknown }): void {
-		if (event.type !== "todo_update" && event.type !== "subagent_update") return;
-		const entry = this.agentEvents.get(agentId);
+		if (event.type === "subagent_update") {
+			const redacted = this.c().repos.agents.get(agentId)?.redacted === 1;
+			this.c().agents.subagentTracker.upsert(agentId, epoch, event, redacted);
+			return;
+		}
+		if (event.type !== "todo_update") return;
+		const entry = this.agentTodos.get(agentId);
 		if (!entry) return;
 		if (entry.epoch !== epoch) {
-			this.agentEvents.delete(agentId);
+			this.agentTodos.delete(agentId);
 			return;
 		}
-		if (event.type === "todo_update" && Array.isArray(event.tasks)) {
+		if (Array.isArray(event.tasks)) {
 			entry.todos = event.tasks as TodoTask[];
-			return;
-		}
-		if (
-			event.type === "subagent_update" &&
-			typeof event.taskId === "string" &&
-			event.taskId.length > 0 &&
-			typeof event.status === "string"
-		) {
-			entry.subagents.delete(event.taskId);
-			entry.subagents.set(event.taskId, event as SubagentUpdateEvent);
-			if (entry.subagents.size > MAX_SUBAGENTS_PER_AGENT) {
-				let evictKey: string | undefined;
-				for (const [taskId, ev] of entry.subagents) {
-					if (ev.status !== "running") {
-						evictKey = taskId;
-						break;
-					}
-				}
-				evictKey ??= entry.subagents.keys().next().value;
-				if (evictKey !== undefined) entry.subagents.delete(evictKey);
-			}
 		}
 	}
 
 	/** Clears cached per-agent materialized state on epoch change, archive, or purge. */
 	clearAgent(agentId: string): void {
-		this.agentEvents.delete(agentId);
+		this.agentTodos.delete(agentId);
 		this.nodeMeta.delete(agentId);
 	}
 
@@ -142,8 +124,8 @@ export class MeshService {
 		this.nodeMeta.delete(agentId);
 	}
 
-	private getOrHydrateAgentEvents(agentId: string, epoch: string): MaterializedAgentEvents {
-		const cached = this.agentEvents.get(agentId);
+	private getOrHydrateAgentTodos(agentId: string, epoch: string): MaterializedAgentTodos {
+		const cached = this.agentTodos.get(agentId);
 		if (cached && cached.epoch === epoch) {
 			return cached;
 		}
@@ -160,31 +142,13 @@ export class MeshService {
 				// ignore malformed persisted event
 			}
 		}
-		const subagents = new Map<string, SubagentUpdateEvent>();
-		for (const event of repos.events.listByTypes(agentId, epoch, ["subagent_update"], 1_000)) {
-			let payload: { type?: string; taskId?: unknown; status?: unknown; [key: string]: unknown };
-			try {
-				payload = JSON.parse(event.payload) as typeof payload;
-			} catch {
-				continue;
-			}
-			if (
-				payload.type === "subagent_update" &&
-				typeof payload.taskId === "string" &&
-				payload.taskId.length > 0 &&
-				typeof payload.status === "string"
-			) {
-				subagents.delete(payload.taskId);
-				subagents.set(payload.taskId, payload as SubagentUpdateEvent);
-			}
-		}
-		const materialized: MaterializedAgentEvents = { epoch, todos, subagents };
-		this.agentEvents.delete(agentId);
-		this.agentEvents.set(agentId, materialized);
-		while (this.agentEvents.size > MAX_MATERIALIZED_AGENTS) {
-			const oldest = this.agentEvents.keys().next().value;
+		const materialized: MaterializedAgentTodos = { epoch, todos };
+		this.agentTodos.delete(agentId);
+		this.agentTodos.set(agentId, materialized);
+		while (this.agentTodos.size > MAX_MATERIALIZED_AGENTS) {
+			const oldest = this.agentTodos.keys().next().value;
 			if (oldest === undefined) break;
-			this.agentEvents.delete(oldest);
+			this.agentTodos.delete(oldest);
 		}
 		return materialized;
 	}
@@ -198,7 +162,7 @@ export class MeshService {
 			this.cache.set(machineId, cachedEntry);
 		}
 		if (!snapshot) {
-			const { repos, hub } = this.c();
+			const { repos, hub, agents: agentService } = this.c();
 			const machines = repos.machines.list();
 			const activeMachineIds = new Set(machines.filter((m) => !m.revoked_at).map((m) => m.id));
 			if (machineId !== null && !activeMachineIds.has(machineId)) {
@@ -216,12 +180,13 @@ export class MeshService {
 			const latestTodosByAgent: Record<string, TodoTask[]> = Object.create(null);
 			const latestSubagentsByAgent: Record<string, SubagentUpdateEvent[]> = Object.create(null);
 			for (const agent of agents) {
-				const materialized = this.getOrHydrateAgentEvents(agent.id, agent.epoch);
+				const materialized = this.getOrHydrateAgentTodos(agent.id, agent.epoch);
 				if (materialized.todos) {
 					latestTodosByAgent[agent.id] = materialized.todos;
 				}
-				if (materialized.subagents.size > 0) {
-					latestSubagentsByAgent[agent.id] = [...materialized.subagents.values()];
+				const subagents = agentService.subagentTracker.events(agent.id, agent.epoch);
+				if (subagents.length > 0) {
+					latestSubagentsByAgent[agent.id] = subagents;
 				}
 			}
 			const openPromptsByAgent: Record<string, number> = Object.create(null);
@@ -244,8 +209,8 @@ export class MeshService {
 			}
 			if (machineId === null) {
 				const activeAgentIds = new Set(agents.map((a) => a.id));
-				for (const id of this.agentEvents.keys()) {
-					if (!activeAgentIds.has(id)) this.agentEvents.delete(id);
+				for (const id of this.agentTodos.keys()) {
+					if (!activeAgentIds.has(id)) this.agentTodos.delete(id);
 				}
 				for (const id of this.nodeMeta.keys()) {
 					if (!activeAgentIds.has(id)) this.nodeMeta.delete(id);
@@ -339,7 +304,7 @@ export class MeshService {
 		this.updateTimer = undefined;
 		this.clearActiveExpiryTimer();
 		this.cache.clear();
-		this.agentEvents.clear();
+		this.agentTodos.clear();
 		this.nodeMeta.clear();
 		this.seenCommIds.clear();
 		this.seenMessageIds.clear();

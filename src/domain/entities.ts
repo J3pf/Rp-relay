@@ -1,5 +1,6 @@
 import { CloseCode } from "@j3pf/rp-protocol";
 import type { Ctx } from "../context.js";
+import { stmt } from "../db/index.js";
 import type { MachinePatchRow } from "../db/repos/machines.js";
 
 /** Operaciones sobre dispositivos y PCs compartidas por la API HTTP, la API de administración y el CLI. */
@@ -30,9 +31,13 @@ export class EntityService {
 		if (!ok) return false;
 		hub.closeMachine(id, CloseCode.Unauthorized, "machine revoked");
 		hosts.onMachineRevoked(id);
+		stmt(repos.db, "DELETE FROM blob_device_grants WHERE blob_id IN (SELECT id FROM blobs WHERE uploaded_by=?)").run(
+			`machine:${id}`,
+		);
 		const affectedIds = new Set<string>([...agents.map((a) => a.id), ...liveAgentIds]);
 		for (const agentId of affectedIds) {
-			agentService.clearGrace(agentId);
+			agentService.clearAgentState(agentId);
+			mesh.clearAgent(agentId);
 			hub.clearAgentSubscribers(agentId);
 			messages.forget(agentId);
 			prompts.cancelOpenOfAgent(agentId, ["open", "answered"]);

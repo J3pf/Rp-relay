@@ -155,7 +155,7 @@ export class AgentsRepo {
 					pid=@pid, pi_version=@pi_version, plugin_version=@plugin_version,
 					features=@features, transport=@transport, online=1, archived_at=NULL,
 					statuses=CASE WHEN @epoch_changed THEN NULL ELSE statuses END,
-					last_preview=CASE WHEN @epoch_changed THEN NULL ELSE last_preview END,
+					last_preview=CASE WHEN @redacted = 1 OR @epoch_changed THEN NULL ELSE last_preview END,
 					last_error=CASE
 						WHEN @redacted = 1 THEN NULL
 						WHEN @hello_last_error IS NOT NULL THEN @hello_last_error

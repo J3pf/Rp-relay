@@ -9,6 +9,7 @@ import {
 	knownTypes,
 	MeshConversationRes,
 	parseFrame,
+	SCHEMAS,
 	validateMessage,
 	validateSchema,
 } from "@j3pf/rp-protocol";
@@ -17,6 +18,7 @@ import { openDb } from "../src/db/index.js";
 import { migrate } from "../src/db/migrate.js";
 import type { CommInput } from "../src/db/repos/comms.js";
 import { Repos } from "../src/db/repos/index.js";
+import { APP_HOST_RPC_TYPES, HOST_RPC_SPECS } from "../src/domain/hosts.js";
 import { api, cleanup, pairDevice, startRelay, type TestRelay } from "./helpers.js";
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), "..", "packages", "protocol", "fixtures");
@@ -258,6 +260,26 @@ describe("contrato: fixtures", () => {
 			});
 		} finally {
 			db.close();
+		}
+	});
+
+	it("HOST_RPC_SPECS mantiene paridad exacta con SCHEMAS.hostDown / hostUp / appUp / appDown", () => {
+		const hostDownRpcs = Object.keys(SCHEMAS.hostDown)
+			.filter((t) => t !== "error")
+			.sort();
+		const specRpcs = Object.keys(HOST_RPC_SPECS).sort();
+		expect(specRpcs).toEqual(hostDownRpcs);
+
+		for (const [rpcType, spec] of Object.entries(HOST_RPC_SPECS)) {
+			expect(SCHEMAS.hostUp[spec.replyType], `${rpcType} -> hostUp.${spec.replyType}`).toBeDefined();
+			expect(spec.timeoutMultiplier).toBeGreaterThanOrEqual(1);
+			if (spec.appAllowed) {
+				expect(APP_HOST_RPC_TYPES.has(rpcType)).toBe(true);
+				expect(SCHEMAS.appUp[rpcType], `appUp.${rpcType}`).toBeDefined();
+				expect(SCHEMAS.appDown[spec.replyType], `appDown.${spec.replyType}`).toBeDefined();
+			} else {
+				expect(APP_HOST_RPC_TYPES.has(rpcType)).toBe(false);
+			}
 		}
 	});
 

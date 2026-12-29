@@ -3,9 +3,46 @@ import type { Ctx } from "../context.js";
 import { toDirectAgentSummary } from "./summaries.js";
 
 const DEFAULT_DIRECT_COSMETIC_MS = 5_000;
+const MAX_DIRECT_SIG_ENTRIES = 2_000;
 
 export interface PublisherOptions {
 	directCosmeticMs?: number;
+}
+
+function directCriticalSig(s: AgentSummary): string {
+	return JSON.stringify([
+		s.status,
+		s.online,
+		s.openPromptCount,
+		s.redacted,
+		s.sessionName,
+		s.kind,
+		s.lastError ?? null,
+		s.lastDoneSeq ?? null,
+	]);
+}
+
+function directCosmeticSig(s: AgentSummary, directSummary: AgentSummary): string {
+	return JSON.stringify([
+		s.activeTask ?? null,
+		directSummary.lastMessagePreview,
+		s.cwd,
+		s.gitBranch,
+		s.machineName,
+		s.machineContext,
+		s.progress ?? null,
+		s.subagentSummaries ?? null,
+	]);
+}
+
+function setBounded(map: Map<string, string>, key: string, value: string): void {
+	map.delete(key);
+	map.set(key, value);
+	while (map.size > MAX_DIRECT_SIG_ENTRIES) {
+		const oldest = map.keys().next().value;
+		if (oldest === undefined) break;
+		map.delete(oldest);
+	}
 }
 
 /** Difusión de cambios de estado a las apps (machines.update, agents.update, hosts.update). */
@@ -45,31 +82,12 @@ export class Publisher {
 
 		// el canal directo separa transiciones críticas (inmediatas) de progreso cosmético (coalescido y suprimido con pantalla apagada)
 		const directSummary = toDirectAgentSummary(s);
-
-		const criticalSig = JSON.stringify([
-			s.status,
-			s.online,
-			s.openPromptCount,
-			s.redacted,
-			s.sessionName,
-			s.kind,
-			s.lastError ?? null,
-			s.lastDoneSeq ?? null,
-		]);
-		const cosmeticSig = JSON.stringify([
-			s.activeTask ?? null,
-			directSummary.lastMessagePreview,
-			s.cwd,
-			s.gitBranch,
-			s.machineName,
-			s.machineContext,
-			s.progress ?? null,
-			s.subagentSummaries ?? null,
-		]);
+		const criticalSig = directCriticalSig(s);
+		const cosmeticSig = directCosmeticSig(s, directSummary);
 
 		if (this.lastDirectCriticalSig.get(agentId) !== criticalSig) {
-			this.lastDirectCriticalSig.set(agentId, criticalSig);
-			this.lastDirectCosmeticSig.set(agentId, cosmeticSig);
+			setBounded(this.lastDirectCriticalSig, agentId, criticalSig);
+			setBounded(this.lastDirectCosmeticSig, agentId, cosmeticSig);
 			this.pendingDirectCosmetic.delete(agentId);
 			if (this.pendingDirectCosmetic.size === 0 && this.cosmeticTimer) {
 				clearTimeout(this.cosmeticTimer);
@@ -81,16 +99,9 @@ export class Publisher {
 
 		if (this.lastDirectCosmeticSig.get(agentId) !== cosmeticSig) {
 			if (!hub.hasApps({ mode: "direct", screenOn: true })) {
-				if (this.pendingDirectCosmetic.size > 0 || this.cosmeticTimer) {
-					this.pendingDirectCosmetic.clear();
-					if (this.cosmeticTimer) {
-						clearTimeout(this.cosmeticTimer);
-						this.cosmeticTimer = undefined;
-					}
-				}
+				this.dropPendingCosmetic();
 				return;
 			}
-			this.lastDirectCosmeticSig.set(agentId, cosmeticSig);
 			this.pendingDirectCosmetic.add(agentId);
 			if (!this.cosmeticTimer) {
 				this.cosmeticTimer = setTimeout(() => this.flushDirectCosmetic(), this.directCosmeticMs);
@@ -108,21 +119,41 @@ export class Publisher {
 		const dirtyIds = [...this.pendingDirectCosmetic];
 		this.pendingDirectCosmetic.clear();
 		const { repos, hub, summaries } = this.c();
-		if (!hub.hasApps({ mode: "direct", screenOn: true })) return;
+		if (!hub.hasApps({ mode: "direct", screenOn: true })) {
+			for (const id of dirtyIds) this.lastDirectCosmeticSig.delete(id);
+			return;
+		}
 		const upsert: AgentSummary[] = [];
+		const flushedSigs: Array<[string, string]> = [];
 		for (const id of dirtyIds) {
 			const row = repos.agents.get(id);
 			if (!row || row.archived_at !== null) continue;
 			const m = repos.machines.get(row.machine_id);
 			if (m?.revoked_at) continue;
 			const s = summaries.agent(row, m);
-			upsert.push(toDirectAgentSummary(s));
+			const directSummary = toDirectAgentSummary(s);
+			upsert.push(directSummary);
+			flushedSigs.push([id, directCosmeticSig(s, directSummary)]);
 		}
 		if (upsert.length === 0) return;
 		hub.broadcastApps(envelope("agents.update", { upsert, remove: [] }), {
 			mode: "direct",
 			screenOn: true,
 		});
+		for (const [id, sig] of flushedSigs) {
+			setBounded(this.lastDirectCosmeticSig, id, sig);
+		}
+	}
+
+	private dropPendingCosmetic(): void {
+		for (const id of this.pendingDirectCosmetic) {
+			this.lastDirectCosmeticSig.delete(id);
+		}
+		this.pendingDirectCosmetic.clear();
+		if (this.cosmeticTimer) {
+			clearTimeout(this.cosmeticTimer);
+			this.cosmeticTimer = undefined;
+		}
 	}
 
 	private clearDirectState(): void {

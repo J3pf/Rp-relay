@@ -152,4 +152,8 @@ export class PreviewService {
 			if (now > s.expiresAt) this.sessions.delete(k);
 		}
 	}
+
+	dispose(): void {
+		this.sessions.clear();
+	}
 }

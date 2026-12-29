@@ -4,30 +4,24 @@ import {
 	type AgentSnapshot,
 	type AgentSubagentSummary,
 	type ArchivedAgentSummary,
+	CAP_ENC,
 	CloseCode,
-	CommEvent,
 	envelope,
 	isDroppableEvent,
 	isPersistedEvent,
 	MAX_PREVIEW_CHARS,
 	truncatePreview,
 } from "@j3pf/rp-protocol";
-import { TypeCompiler } from "@sinclair/typebox/compiler";
 import type { Ctx } from "../context.js";
-import type { CommRow } from "../db/repos/comms.js";
+import type { CommInput, CommRow } from "../db/repos/comms.js";
 import type { AgentRow, MachineRow } from "../db/repos/index.js";
 import { RelayError } from "../util/errors.js";
-import { DAY } from "../util/time.js";
 import type { AgentConn } from "../ws/conn.js";
-import { commMayMatchAgent, resolvePeerAgentId, resolvePeerAgentIdFromReply } from "./peerResolution.js";
+import { type EventPayload, prepareCommEvent, resolveUnresolvedComms } from "./agentComms.js";
+import { SubagentTracker } from "./subagentTracker.js";
 
 const MAX_DEVICE_DIRECTORY_ENTRIES = 64;
-const MAX_SUBAGENT_TRACKED_AGENTS = 2_000;
-const MAX_SUBAGENTS_PER_AGENT = 50;
-const MAX_SUBAGENT_SUMMARIES = 5;
-const ACTIVE_SUBAGENT_STATUSES = new Set(["running", "waiting", "waiting_input"]);
 
-const UNRESOLVED_COMM_LIMIT = 500;
 const ACTIVITY_TOUCH_THROTTLE_MS = 15_000;
 const SEQ_PERSIST_THROTTLE_MS = 1_000;
 const IMMEDIATE_SEQ_EVENT_TYPES = new Set([
@@ -39,7 +33,6 @@ const IMMEDIATE_SEQ_EVENT_TYPES = new Set([
 	"error",
 	"comm",
 ]);
-const checkCommEvent = TypeCompiler.Compile(CommEvent);
 const ACTIVITY_EVENT_TYPES = new Set([
 	"message_start",
 	"message_delta",
@@ -50,32 +43,35 @@ const ACTIVITY_EVENT_TYPES = new Set([
 	"agent_start",
 	"comm",
 ]);
-const INTERCOM_COMM_ACTIONS = new Set(["send", "ask", "reply", "handover"]);
 
-type EventPayload = { type: string; [k: string]: unknown };
 type EventProjectionOutcome = { agentChanged: boolean; storedComm?: CommRow };
 
 function paneBinding(row: AgentRow): string | null {
 	if (!row.herdr) return null;
 	try {
-		const herdr = JSON.parse(row.herdr);
+		const herdr = JSON.parse(row.herdr) as { paneId?: unknown } | null;
 		return typeof herdr?.paneId === "string" && herdr.paneId.trim().length > 0 ? herdr.paneId : null;
 	} catch {
 		return null;
 	}
 }
 
-export function previewOf(e: any): string | null {
-	const m = e?.message;
-	if (m?.role !== "assistant") return null;
-	const c = m.content;
+export function previewOf(e: unknown): string | null {
+	if (!e || typeof e !== "object") return null;
+	const m = (e as { message?: unknown }).message;
+	if (!m || typeof m !== "object") return null;
+	const msg = m as { role?: unknown; content?: unknown };
+	if (msg.role !== "assistant") return null;
+	const c = msg.content;
 	const text =
 		typeof c === "string"
 			? c
 			: Array.isArray(c)
 				? c
-						.filter((b: any) => b?.type === "text")
-						.map((b: any) => String(b.text ?? ""))
+						.filter((b): b is { type: string; text?: unknown } =>
+							Boolean(b && typeof b === "object" && (b as { type?: unknown }).type === "text"),
+						)
+						.map((b) => String(b.text ?? ""))
 						.join(" ")
 				: "";
 	const flat = text.replace(/\s+/g, " ").trim();
@@ -83,11 +79,15 @@ export function previewOf(e: any): string | null {
 	return truncatePreview(flat);
 }
 
-const modelOf = (m: any): string | null => {
+const modelOf = (m: unknown): string | null => {
 	if (!m) return null;
 	if (typeof m === "string") return m;
-	if (m.provider && m.id) return `${m.provider}/${m.id}`;
-	return m.id ?? null;
+	if (typeof m !== "object") return null;
+	const obj = m as { provider?: unknown; id?: unknown };
+	if (typeof obj.provider === "string" && obj.provider && typeof obj.id === "string" && obj.id) {
+		return `${obj.provider}/${obj.id}`;
+	}
+	return typeof obj.id === "string" ? obj.id : null;
 };
 
 function normalizeLastError(raw: unknown): string | null {
@@ -105,73 +105,46 @@ function normalizeLastError(raw: unknown): string | null {
 	return truncatePreview(flat, MAX_PREVIEW_CHARS);
 }
 
-function normalizeSubagentSummary(
-	raw: Record<string, unknown>,
-	prev?: AgentSubagentSummary,
-	redacted = false,
-): AgentSubagentSummary | null {
-	if (typeof raw.taskId !== "string" || raw.taskId.trim().length === 0) return null;
-	if (typeof raw.agent !== "string" || raw.agent.trim().length === 0) return null;
-	if (typeof raw.status !== "string" || raw.status.trim().length === 0) return null;
-	const taskId = raw.taskId.trim().slice(0, 128);
-	const agent = raw.agent.trim().slice(0, 200);
-	const status = raw.status.trim().slice(0, 32);
-	const rawLabel =
-		typeof raw.label === "string" ? raw.label.trim().slice(0, 200) : raw.label === null ? null : undefined;
-	const label = redacted ? undefined : rawLabel !== undefined ? rawLabel : prev?.label;
-	const startedAt =
-		typeof raw.startedAt === "number" && Number.isFinite(raw.startedAt)
-			? raw.startedAt
-			: raw.startedAt === null
-				? null
-				: prev?.startedAt;
-	const endedAt =
-		typeof raw.endedAt === "number" && Number.isFinite(raw.endedAt)
-			? raw.endedAt
-			: raw.endedAt === null
-				? null
-				: prev?.endedAt;
-	return {
-		taskId,
-		agent,
-		status,
-		...(label !== undefined && label !== null && label.length > 0 ? { label } : {}),
-		...(startedAt !== undefined && startedAt !== null ? { startedAt } : {}),
-		...(endedAt !== undefined && endedAt !== null ? { endedAt } : {}),
-	};
-}
-
 export class AgentService {
 	private graceTimers = new Map<string, NodeJS.Timeout>();
 	private lastSeqWriteAt = new WeakMap<AgentConn, number>();
-	private subagents = new Map<string, { epoch: string; items: Map<string, AgentSubagentSummary> }>();
+	readonly subagentTracker: SubagentTracker;
 
-	constructor(private c: () => Ctx) {}
+	constructor(private c: () => Ctx) {
+		this.subagentTracker = new SubagentTracker(c);
+	}
 
 	/** Tras `agent.hello` validado: registra la conexión, responde `agent.welcome` y reconcilia prompts. */
 	connect(conn: AgentConn, machine: MachineRow, h: AgentHello, reqId?: string): void {
-		const { repos, hub, prompts, publisher, hosts, mesh } = this.c();
+		const ctx = this.c();
+		const { repos, hub, prompts, publisher, hosts, mesh } = ctx;
 		const now = Date.now();
 		this.clearGrace(h.agentId);
+		const existing = hub.agents.get(h.agentId);
 		const { row, epochChanged, previousSeq } = repos.agents.upsertFromHello(machine.id, h, now);
-		this.resolveUnresolvedComms(row);
+		let effectiveSeq = epochChanged ? 0 : previousSeq;
+		if (!epochChanged && existing && existing.epoch === h.epoch && existing.lastSeq > effectiveSeq) {
+			effectiveSeq = existing.lastSeq;
+			repos.agents.setSeq(h.agentId, effectiveSeq);
+		}
+		resolveUnresolvedComms(ctx, row);
 		conn.agentId = h.agentId;
 		conn.instance = h.instance;
 		conn.epoch = h.epoch;
-		conn.lastSeq = epochChanged ? 0 : previousSeq;
+		conn.lastSeq = effectiveSeq;
 		conn.lastTouchAt = epochChanged ? now : (row.last_seen_at ?? 0);
 		conn.caps = Array.isArray(h.caps) ? [...h.caps] : undefined;
 		repos.machines.touch(machine.id, now);
 		const prev = hub.registerAgent(conn as AgentConn & { agentId: string });
-		if (prev) this.c().messages.onAgentDisconnected(h.agentId);
+		if (prev) ctx.messages.onAgentDisconnected(h.agentId);
 		if (epochChanged) {
 			mesh.clearAgent(h.agentId);
-			this.subagents.delete(h.agentId);
+			this.subagentTracker.resetEpoch(h.agentId, h.epoch);
 		} else {
 			mesh.clearNodeMeta(h.agentId);
 		}
 		if (Array.isArray(h.subagents)) {
-			this.seedSubagents(h.agentId, h.epoch, h.subagents, row.redacted === 1);
+			this.subagentTracker.seedFromHello(h.agentId, h.epoch, h.subagents, row.redacted === 1);
 		}
 		mesh.invalidate();
 
@@ -195,7 +168,7 @@ export class AgentService {
 				"agent.welcome",
 				{
 					serverTime: now,
-					lastSeq: epochChanged ? null : row.last_seq,
+					lastSeq: epochChanged ? null : effectiveSeq,
 					pendingAnswers,
 					relayId: repos.meta.relayId(),
 					devices: this.activeDeviceDirectory(),
@@ -204,7 +177,7 @@ export class AgentService {
 			),
 		);
 
-		this.c().log.info(
+		ctx.log.info(
 			{
 				agentId: h.agentId,
 				machineId: machine.id,
@@ -262,217 +235,37 @@ export class AgentService {
 		publisher.agent(conn.agentId);
 	}
 
-	private resolveUnresolvedComms(target?: AgentRow): void {
-		const { repos } = this.c();
-		const unresolved = repos.comms.listUnresolved(Date.now() - DAY, UNRESOLVED_COMM_LIMIT);
-		if (unresolved.length === 0) return;
-		const matching = target ? unresolved.filter((comm) => commMayMatchAgent(comm, target)) : unresolved;
-		if (matching.length === 0) return;
-		const allAgents = repos.agents.list();
-		const agentsById = new Map(allAgents.map((agent) => [agent.id, agent]));
-		const replyCache = new Map<string, CommRow | undefined>();
-		const updates: { agentId: string; commId: string; peerAgentId: string; shouldRedact: boolean }[] = [];
-		for (const comm of matching) {
-			let peerAgentId = resolvePeerAgentId(
-				comm.agent_id,
-				comm.machine_id,
-				{
-					sessionId: comm.peer_session_id,
-					name: comm.peer_name,
-					ref: comm.peer_ref,
-					cwd: comm.peer_cwd,
-				},
-				allAgents,
-			);
-			if (!peerAgentId && comm.reply_to) {
-				if (!replyCache.has(comm.reply_to)) {
-					replyCache.set(comm.reply_to, repos.comms.findByMessageId(comm.reply_to));
-				}
-				peerAgentId = resolvePeerAgentIdFromReply(comm.agent_id, replyCache.get(comm.reply_to), allAgents);
-			}
-			if (peerAgentId) {
-				const shouldRedact =
-					agentsById.get(peerAgentId)?.redacted === 1 || agentsById.get(comm.agent_id)?.redacted === 1;
-				updates.push({ agentId: comm.agent_id, commId: comm.comm_id, peerAgentId, shouldRedact });
-			}
-		}
-		if (updates.length > 0) {
-			repos.db.transaction(() => {
-				for (const u of updates) {
-					repos.comms.setPeerAgentId(u.agentId, u.commId, u.peerAgentId, u.shouldRedact);
-				}
-			})();
-		}
-	}
-
 	private switchEpoch(conn: AgentConn, epoch: string): void {
 		if (!conn.agentId) return;
 		const { repos, mesh } = this.c();
 		repos.agents.resetEpoch(conn.agentId, epoch);
 		mesh.clearAgent(conn.agentId);
-		this.subagents.delete(conn.agentId);
+		this.subagentTracker.resetEpoch(conn.agentId, epoch);
 		conn.epoch = epoch;
 		conn.lastSeq = 0;
 	}
 
-	private seedSubagents(agentId: string, epoch: string, items: AgentSubagentSummary[], redacted: boolean): void {
-		const map = new Map<string, AgentSubagentSummary>();
-		for (const raw of items) {
-			const normalized = normalizeSubagentSummary(raw, undefined, redacted);
-			if (!normalized) continue;
-			map.delete(normalized.taskId);
-			map.set(normalized.taskId, normalized);
-			if (map.size >= MAX_SUBAGENTS_PER_AGENT) break;
-		}
-		this.subagents.delete(agentId);
-		this.subagents.set(agentId, { epoch, items: map });
-		while (this.subagents.size > MAX_SUBAGENT_TRACKED_AGENTS) {
-			const oldest = this.subagents.keys().next().value;
-			if (oldest === undefined) break;
-			this.subagents.delete(oldest);
-		}
-	}
-
-	private upsertSubagent(agentId: string, epoch: string, raw: EventPayload, redacted: boolean): boolean {
-		let bucket = this.subagents.get(agentId);
-		if (!bucket || bucket.epoch !== epoch) {
-			bucket = { epoch, items: new Map() };
-		}
-		const prev = typeof raw.taskId === "string" ? bucket.items.get(raw.taskId.trim()) : undefined;
-		const normalized = normalizeSubagentSummary(raw, prev, redacted);
-		if (!normalized) return false;
-		bucket.items.delete(normalized.taskId);
-		bucket.items.set(normalized.taskId, normalized);
-		if (bucket.items.size > MAX_SUBAGENTS_PER_AGENT) {
-			let evictKey: string | undefined;
-			for (const [taskId, item] of bucket.items) {
-				if (!ACTIVE_SUBAGENT_STATUSES.has(item.status)) {
-					evictKey = taskId;
-					break;
-				}
-			}
-			evictKey ??= bucket.items.keys().next().value;
-			if (evictKey !== undefined) bucket.items.delete(evictKey);
-		}
-		this.subagents.delete(agentId);
-		this.subagents.set(agentId, bucket);
-		while (this.subagents.size > MAX_SUBAGENT_TRACKED_AGENTS) {
-			const oldest = this.subagents.keys().next().value;
-			if (oldest === undefined) break;
-			this.subagents.delete(oldest);
-		}
-		return true;
-	}
-
 	/** Returns up to 5 active/recent subagent summaries for an agent, hydrating lazily from persisted events if needed. */
 	subagentSummaries(agentId: string, epoch: string, redacted: boolean): AgentSubagentSummary[] {
-		let bucket = this.subagents.get(agentId);
-		if (!bucket || bucket.epoch !== epoch) {
-			const { repos } = this.c();
-			const map = new Map<string, AgentSubagentSummary>();
-			for (const ev of repos.events.listByTypes(agentId, epoch, ["subagent_update"], 200)) {
-				try {
-					const payload = JSON.parse(ev.payload) as EventPayload;
-					if (payload.type !== "subagent_update") continue;
-					const prev = typeof payload.taskId === "string" ? map.get(payload.taskId.trim()) : undefined;
-					const normalized = normalizeSubagentSummary(payload, prev, false);
-					if (!normalized) continue;
-					map.delete(normalized.taskId);
-					map.set(normalized.taskId, normalized);
-				} catch {
-					// ignore malformed persisted event
-				}
-			}
-			bucket = { epoch, items: map };
-			this.subagents.delete(agentId);
-			this.subagents.set(agentId, bucket);
-			while (this.subagents.size > MAX_SUBAGENT_TRACKED_AGENTS) {
-				const oldest = this.subagents.keys().next().value;
-				if (oldest === undefined) break;
-				this.subagents.delete(oldest);
-			}
-		}
-		if (bucket.items.size === 0) return [];
-		const ordered = [...bucket.items.values()].reverse();
-		const active: AgentSubagentSummary[] = [];
-		const failed: AgentSubagentSummary[] = [];
-		const rest: AgentSubagentSummary[] = [];
-		for (const item of ordered) {
-			if (ACTIVE_SUBAGENT_STATUSES.has(item.status)) active.push(item);
-			else if (item.status === "error") failed.push(item);
-			else rest.push(item);
-		}
-		const picked = [...active, ...failed, ...rest].slice(0, MAX_SUBAGENT_SUMMARIES);
-		if (!redacted) return picked;
-		return picked.map(({ label: _label, ...safe }) => safe);
-	}
-
-	private resolveCommPeer(agentId: string, machineId: string, comm: CommEvent, allAgents: AgentRow[]): string | null {
-		let peerAgentId = resolvePeerAgentId(agentId, machineId, comm.peer, allAgents);
-		if (!peerAgentId && comm.replyTo) {
-			peerAgentId = resolvePeerAgentIdFromReply(agentId, this.c().repos.comms.findByMessageId(comm.replyTo), allAgents);
-		}
-		return peerAgentId;
-	}
-
-	private persistCommEvent(conn: AgentConn, agentId: string, seq: number, e: EventPayload): CommRow | undefined {
-		const { repos, log } = this.c();
-		if (!checkCommEvent.Check(e)) {
-			log.warn({ agentId, seq }, "invalid comm event payload; skipping comm persistence");
-			return undefined;
-		}
-		const comm = e;
-		const validAction =
-			comm.channel === "orchestrator" ? comm.action === "message" : INTERCOM_COMM_ACTIONS.has(comm.action);
-		if (!validAction) {
-			log.warn(
-				{ agentId, commId: comm.commId, channel: comm.channel, action: comm.action },
-				"invalid comm channel/action combination; skipping comm persistence",
-			);
-			return undefined;
-		}
-		const allAgents = repos.agents.list();
-		const peerAgentId = this.resolveCommPeer(agentId, conn.machineId, comm, allAgents);
-		const emitterAgent = allAgents.find((a) => a.id === agentId) ?? repos.agents.get(agentId);
-		const peerAgent = peerAgentId
-			? (allAgents.find((a) => a.id === peerAgentId) ?? repos.agents.get(peerAgentId))
-			: undefined;
-		const shouldRedact = emitterAgent?.redacted === 1 || peerAgent?.redacted === 1;
-		return repos.comms.upsert({
-			agent_id: agentId,
-			comm_id: comm.commId,
-			machine_id: conn.machineId,
-			direction: comm.direction,
-			channel: comm.channel,
-			action: comm.action,
-			peer_session_id: comm.peer.sessionId,
-			peer_name: comm.peer.name,
-			peer_cwd: comm.peer.cwd,
-			peer_ref: comm.peer.ref,
-			peer_agent_id: peerAgentId,
-			message_id: comm.messageId,
-			reply_to: comm.replyTo,
-			expects_reply: comm.expectsReply,
-			text: shouldRedact ? null : comm.text,
-			truncated: comm.truncated,
-			delivered: comm.delivered ?? null,
-			at: comm.at,
-		});
+		return this.subagentTracker.summaries(agentId, epoch, redacted);
 	}
 
 	private applyEventProjection(
-		conn: AgentConn,
 		agentId: string,
 		epoch: string,
 		seq: number,
 		e: EventPayload,
+		commInput?: CommInput,
 	): EventProjectionOutcome {
-		const { repos } = this.c();
+		const ctx = this.c();
+		const { repos } = ctx;
 		let agentChanged = false;
 		let storedComm: CommRow | undefined;
 		switch (e.type) {
 			case "comm":
-				storedComm = this.persistCommEvent(conn, agentId, seq, e);
+				if (commInput) {
+					storedComm = repos.comms.upsert(commInput);
+				}
 				break;
 			case "agent_start": {
 				const row = repos.agents.get(agentId);
@@ -502,7 +295,7 @@ export class AgentService {
 			}
 			case "subagent_update": {
 				const redacted = repos.agents.get(agentId)?.redacted === 1;
-				if (this.upsertSubagent(agentId, epoch, e, redacted)) {
+				if (this.subagentTracker.upsert(agentId, epoch, e, redacted)) {
 					agentChanged = true;
 				}
 				break;
@@ -519,7 +312,7 @@ export class AgentService {
 				const name = (e.name ?? e.sessionName) as string | undefined;
 				if (typeof name === "string") {
 					repos.agents.setSession(agentId, name);
-					this.resolveUnresolvedComms(repos.agents.get(agentId));
+					resolveUnresolvedComms(ctx, repos.agents.get(agentId));
 					agentChanged = true;
 				}
 				break;
@@ -551,7 +344,7 @@ export class AgentService {
 		outcome: EventProjectionOutcome,
 	): void {
 		const { repos, hub, dispatcher, publisher, mesh } = this.c();
-		if (e.type === "todo_update" || e.type === "subagent_update") {
+		if (e.type === "todo_update") {
 			mesh.onEvent(agentId, ev.epoch, e);
 		} else if (e.type === "session_info_changed") {
 			mesh.clearNodeMeta(agentId);
@@ -582,11 +375,19 @@ export class AgentService {
 	}
 
 	onEvent(conn: AgentConn, ev: AgentEvent): void {
-		const { repos, hub } = this.c();
+		const ctx = this.c();
+		const { repos, hub, mesh, publisher } = ctx;
 		const agentId = conn.agentId;
 		if (!agentId || hub.agents.get(agentId) !== conn) return;
-		if (ev.epoch !== conn.epoch) this.switchEpoch(conn, ev.epoch);
-		if (ev.seq <= conn.lastSeq) return; // reenvío (al menos una vez): ya visto
+		const epochSwitched = ev.epoch !== conn.epoch;
+		if (epochSwitched) this.switchEpoch(conn, ev.epoch);
+		if (ev.seq <= conn.lastSeq) {
+			if (epochSwitched) {
+				mesh.invalidate();
+				publisher.agent(agentId);
+			}
+			return; // reenvío (al menos una vez): ya visto
+		}
 		const e = ev.e as EventPayload;
 		const now = Date.now();
 		const persisted = isPersistedEvent(e.type);
@@ -596,17 +397,20 @@ export class AgentService {
 			(IMMEDIATE_SEQ_EVENT_TYPES.has(e.type) || now - (this.lastSeqWriteAt.get(conn) ?? 0) >= SEQ_PERSIST_THROTTLE_MS);
 
 		let inserted = true;
+		let eventToStore: EventPayload = e;
 		let outcome: EventProjectionOutcome = { agentChanged: false };
 		const applyDbWrites = () => {
+			const preparedComm = e.type === "comm" ? prepareCommEvent(ctx, conn, agentId, ev.seq, e) : undefined;
+			eventToStore = preparedComm ? preparedComm.event : e;
 			if (persisted) {
-				inserted = repos.events.insert(agentId, ev.epoch, ev.seq, now, e.type, e);
+				inserted = repos.events.insert(agentId, ev.epoch, ev.seq, now, e.type, eventToStore);
 				if (!inserted) return;
 				if (shouldPersistSeq) {
 					this.lastSeqWriteAt.set(conn, now);
 					repos.agents.setSeq(agentId, ev.seq);
 				}
 			}
-			outcome = this.applyEventProjection(conn, agentId, ev.epoch, ev.seq, e);
+			outcome = this.applyEventProjection(agentId, ev.epoch, ev.seq, eventToStore, preparedComm?.commInput);
 			if (shouldTouch) {
 				conn.lastTouchAt = now;
 				repos.agents.touch(agentId, now);
@@ -616,9 +420,16 @@ export class AgentService {
 		if (persisted) repos.db.transaction(applyDbWrites)();
 		else applyDbWrites();
 		conn.lastSeq = ev.seq;
-		if (!inserted) return;
+		if (!inserted) {
+			if (epochSwitched) {
+				mesh.invalidate();
+				publisher.agent(agentId);
+			}
+			return;
+		}
+		if (epochSwitched) outcome.agentChanged = true;
 
-		this.dispatchEventSideEffects(agentId, ev, e, outcome);
+		this.dispatchEventSideEffects(agentId, ev, eventToStore, outcome);
 	}
 
 	onStatus(conn: AgentConn, d: { status: string; detail?: string | null }): void {
@@ -638,6 +449,7 @@ export class AgentService {
 			if (row?.last_error !== null) repos.agents.setLastError(conn.agentId, null);
 		} else if (d.status === "done") {
 			const doneSeq = Math.max(row?.last_seq ?? 0, conn.lastSeq);
+			repos.agents.setSeq(conn.agentId, doneSeq);
 			repos.agents.setLastDoneSeq(conn.agentId, doneSeq);
 		}
 		mesh.invalidate();
@@ -651,7 +463,7 @@ export class AgentService {
 		const raw = items["gentle:mode"];
 		let mode: string | null = null;
 		if (typeof raw === "string") {
-			const m = /(AUTO|NORMAL|YOLO)/i.exec(raw);
+			const m = /(SUPER-YOLO|AUTO|NORMAL|YOLO)/i.exec(raw);
 			mode = m ? m[1]!.toLowerCase() : "unknown";
 		}
 		repos.agents.setStatuses(conn.agentId, items, mode);
@@ -696,6 +508,12 @@ export class AgentService {
 		this.graceTimers.delete(agentId);
 	}
 
+	/** Clears grace timers and cached subagent state for a removed/purged/revoked agent. */
+	clearAgentState(agentId: string): void {
+		this.clearGrace(agentId);
+		this.subagentTracker.clearAgent(agentId);
+	}
+
 	/** Al arrancar el relay: todos quedan offline y los prompts abiertos o respondidos arrancan su ventana de gracia. */
 	boot(): void {
 		const { repos, config } = this.c();
@@ -724,7 +542,11 @@ export class AgentService {
 		const machine = repos.machines.get(agent.machine_id);
 		if (!machine || machine.revoked_at) throw new RelayError("not_found", "PC desconocida");
 
-		const result = await hosts.request(machine.id, "host.herdr_close", { machineId: machine.id, paneId });
+		const result = await hosts.request<{ paneId?: string; ok?: boolean; error?: string }>(
+			machine.id,
+			"host.herdr_close",
+			{ machineId: machine.id, paneId },
+		);
 		if (!result.ok) throw new RelayError(result.code as RelayError["code"], result.message);
 		if (result.d?.paneId !== paneId) throw new RelayError("internal", "respuesta del host no coincide con el panel");
 		if (result.d?.ok !== true) {
@@ -767,11 +589,10 @@ export class AgentService {
 		if (hub.agents.has(agentId)) throw new RelayError("conflict", "no se puede purgar un agente conectado");
 		if (agent.archived_at === null) throw new RelayError("conflict", "solo se puede purgar un agente archivado");
 
-		this.clearGrace(agentId);
+		this.clearAgentState(agentId);
 		hub.clearAgentSubscribers(agentId);
 		repos.agents.delete(agentId);
 		messages.forget(agentId);
-		this.subagents.delete(agentId);
 		mesh.clearAgent(agentId);
 		mesh.invalidate();
 	}
@@ -787,8 +608,7 @@ export class AgentService {
 		}
 		hub.clearAgentSubscribers(agentId);
 		messages.forget(agentId);
-		this.subagents.delete(agentId);
-		this.clearGrace(agentId);
+		this.clearAgentState(agentId);
 		prompts.cancelOpenOfAgent(agentId, ["open", "answered"]);
 		mesh.clearAgent(agentId);
 		mesh.invalidate();
@@ -810,7 +630,7 @@ export class AgentService {
 		return this.archive(agentId);
 	}
 
-	activeDeviceDirectory(): Array<{ deviceId: string; pubkey: string; caps: Array<"enc1"> }> {
+	activeDeviceDirectory(): Array<{ deviceId: string; pubkey: string; caps: Array<typeof CAP_ENC> }> {
 		return this.c()
 			.repos.devices.active()
 			.filter((d) => Boolean(d.pubkey))
@@ -821,7 +641,7 @@ export class AgentService {
 					a.id.localeCompare(b.id),
 			)
 			.slice(0, MAX_DEVICE_DIRECTORY_ENTRIES)
-			.map((d) => ({ deviceId: d.id, pubkey: d.pubkey as string, caps: ["enc1"] }));
+			.map((d) => ({ deviceId: d.id, pubkey: d.pubkey as string, caps: [CAP_ENC] }));
 	}
 
 	broadcastDevicesDirectory(): void {
@@ -836,6 +656,6 @@ export class AgentService {
 	dispose(): void {
 		for (const t of this.graceTimers.values()) clearTimeout(t);
 		this.graceTimers.clear();
-		this.subagents.clear();
+		this.subagentTracker.clear();
 	}
 }

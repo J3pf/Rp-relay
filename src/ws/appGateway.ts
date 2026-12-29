@@ -11,6 +11,7 @@ import {
 	type AppPromptAnswer,
 	type AppState,
 	type AppUserMessage,
+	CAP_ENC,
 	CloseCode,
 	type Envelope,
 	ErrorCode,
@@ -133,7 +134,7 @@ export class AppSession {
 					this.conn.close(CloseCode.Unauthorized, "device mismatch");
 					return;
 				}
-				this.conn.enc1 = (d.caps ?? []).includes("enc1");
+				this.conn.enc1 = (d.caps ?? []).includes(CAP_ENC);
 				this.helloDone = true;
 				this.conn.ready = true;
 				this.lastTouch = 0;
@@ -189,62 +190,26 @@ export class AppSession {
 				const d = env.d as Static<typeof AgentHistoryOlder>;
 				if (this.conn.mode === "direct")
 					throw new RelayError("bad_request", "el canal directo no admite historial paginado");
-				const a = repos.agents.get(d.agentId);
-				const m = a ? repos.machines.get(a.machine_id) : undefined;
-				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
 				if (typeof d.beforeCursor === "string" && d.beforeCursor.length > 0) {
-					if (d.epoch !== undefined && d.epoch !== null && d.epoch !== a.epoch) {
-						this.reply(env, "agent.history.page", {
+					history
+						.buildEarlierPage(this.device.id, {
 							agentId: d.agentId,
-							epoch: a.epoch,
-							entries: [],
-							events: [],
-							hasMoreOlder: false,
-							oldestSeq: null,
-							oldestEntryIndex: null,
-							hasEarlierHistory: false,
-							historyBefore: null,
-						});
-						return;
-					}
-					messages
-						.requestEarlierHistory(this.device.id, {
-							agentId: d.agentId,
+							epoch: d.epoch ?? null,
 							beforeCursor: d.beforeCursor,
 							limit: d.limit ?? null,
 							appConnId: this.conn.id,
 						})
-						.then((result) => {
-							if (this.conn.closed) return;
-							if (!result) {
-								this.reply(env, "agent.history.page", {
-									agentId: d.agentId,
-									epoch: a.epoch,
-									entries: [],
-									events: [],
-									hasMoreOlder: false,
-									oldestSeq: null,
-									oldestEntryIndex: 0,
-									hasEarlierHistory: false,
-									historyBefore: null,
-								});
-								return;
-							}
-							this.reply(env, "agent.history.page", {
-								agentId: d.agentId,
-								epoch: a.epoch,
-								entries: result.entries,
-								events: [],
-								hasMoreOlder: false,
-								oldestSeq: null,
-								oldestEntryIndex: 0,
-								hasEarlierHistory: result.hasMore,
-								historyBefore: result.historyBefore ?? null,
-							});
+						.then((page) => {
+							if (!this.conn.closed) this.reply(env, "agent.history.page", page);
 						})
-						.catch((e) => this.handleAsyncError(env, e));
+						.catch((e) => {
+							if (!this.conn.closed) this.handleAsyncError(env, e);
+						});
 					return;
 				}
+				const a = repos.agents.get(d.agentId);
+				const m = a ? repos.machines.get(a.machine_id) : undefined;
+				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
 				const page = history.buildOlder(d.agentId, {
 					epoch: d.epoch ?? null,
 					beforeSeq: d.beforeSeq ?? null,
@@ -286,9 +251,13 @@ export class AppSession {
 					throw new RelayError("bad_request", "el canal directo no admite control de agente");
 				const d = env.d as Static<typeof AppAgentControl>;
 				messages
-					.control(this.device.id, d)
-					.then((res) => this.reply(env, "agent.control.result", res))
-					.catch((e) => this.handleAsyncError(env, e));
+					.control(this.device.id, d, { appConnId: this.conn.id })
+					.then((res) => {
+						if (!this.conn.closed) this.reply(env, "agent.control.result", res);
+					})
+					.catch((e) => {
+						if (!this.conn.closed) this.handleAsyncError(env, e);
+					});
 				return;
 			}
 			case "agent.abort": {

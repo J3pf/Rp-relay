@@ -26,24 +26,6 @@ export class EventsRepo {
 			).changes > 0
 		);
 	}
-	since(agentId: string, epoch: string, sinceSeq: number, limit = 5000): EventRow[] {
-		return stmt(this.db, "SELECT * FROM events WHERE agent_id=? AND epoch=? AND seq>? ORDER BY seq LIMIT ?").all(
-			agentId,
-			epoch,
-			sinceSeq,
-			limit,
-		) as EventRow[];
-	}
-	sinceLatest(agentId: string, epoch: string, sinceSeq: number, limit = 5000): EventRow[] {
-		return (
-			stmt(this.db, "SELECT * FROM events WHERE agent_id=? AND epoch=? AND seq>? ORDER BY seq DESC LIMIT ?").all(
-				agentId,
-				epoch,
-				sinceSeq,
-				limit,
-			) as EventRow[]
-		).reverse();
-	}
 	iterateLatest(agentId: string, epoch: string, afterSeq: number, limit = 5000): IterableIterator<EventRow> {
 		return stmt(
 			this.db,
@@ -150,33 +132,61 @@ export class EventsRepo {
 	/** Retención: por antigüedad y por cantidad por agente. Los agentes archivados se conservan hasta un purge explícito. */
 	prune(olderThan: number, perAgent: number): number {
 		this.pruneTx ??= this.db.transaction((olderThanTs: number, limitPerAgent: number) => {
-			const notArchived = "agent_id NOT IN (SELECT id FROM agents WHERE archived_at IS NOT NULL)";
-			const affectedAgents = new Set<string>();
-			for (const r of stmt(this.db, `SELECT DISTINCT agent_id FROM events WHERE ts<? AND ${notArchived}`).all(
-				olderThanTs,
-			) as {
-				agent_id: string;
-			}[]) {
-				affectedAgents.add(r.agent_id);
+			// 1. Purge stale-epoch / orphaned event rows first without flagging active snapshots as pruned.
+			let n = stmt(
+				this.db,
+				`DELETE FROM events
+				 WHERE agent_id NOT IN (SELECT id FROM agents WHERE archived_at IS NOT NULL)
+				   AND NOT EXISTS (
+				     SELECT 1 FROM agents a WHERE a.id = events.agent_id AND a.epoch = events.epoch
+				   )`,
+			).run().changes;
+
+			const affected = new Map<string, string>();
+			for (const r of stmt(
+				this.db,
+				`SELECT DISTINCT e.agent_id, e.epoch
+				 FROM events e
+				 JOIN agents a ON a.id = e.agent_id AND a.epoch = e.epoch
+				 WHERE a.archived_at IS NULL AND e.ts < ?`,
+			).all(olderThanTs) as { agent_id: string; epoch: string }[]) {
+				affected.set(r.agent_id, r.epoch);
 			}
-			let n = stmt(this.db, `DELETE FROM events WHERE ts<? AND ${notArchived}`).run(olderThanTs).changes;
+			n += stmt(
+				this.db,
+				`DELETE FROM events
+				 WHERE ts < ?
+				   AND EXISTS (
+				     SELECT 1 FROM agents a
+				     WHERE a.id = events.agent_id AND a.epoch = events.epoch AND a.archived_at IS NULL
+				   )`,
+			).run(olderThanTs).changes;
+
 			const over = stmt(
 				this.db,
-				`SELECT agent_id, COUNT(*) AS c FROM events WHERE ${notArchived} GROUP BY agent_id HAVING c>?`,
-			).all(limitPerAgent) as { agent_id: string; c: number }[];
+				`SELECT e.agent_id, e.epoch, COUNT(*) AS c
+				 FROM events e
+				 JOIN agents a ON a.id = e.agent_id AND a.epoch = e.epoch
+				 WHERE a.archived_at IS NULL
+				 GROUP BY e.agent_id, e.epoch
+				 HAVING c > ?`,
+			).all(limitPerAgent) as { agent_id: string; epoch: string; c: number }[];
 			for (const o of over) {
-				affectedAgents.add(o.agent_id);
+				affected.set(o.agent_id, o.epoch);
 				n += stmt(
 					this.db,
-					`DELETE FROM events WHERE agent_id=? AND rowid IN (
-					   SELECT rowid FROM events WHERE agent_id=? ORDER BY ts, seq LIMIT ?)`,
-				).run(o.agent_id, o.agent_id, o.c - limitPerAgent).changes;
+					`DELETE FROM events
+					 WHERE agent_id=? AND epoch=? AND seq IN (
+					   SELECT seq FROM events WHERE agent_id=? AND epoch=? ORDER BY seq ASC LIMIT ?
+					 )`,
+				).run(o.agent_id, o.epoch, o.agent_id, o.epoch, o.c - limitPerAgent).changes;
 			}
-			for (const agentId of affectedAgents) {
+
+			for (const [agentId, epoch] of affected) {
 				stmt(
 					this.db,
-					"UPDATE snapshots SET payload=json_set(payload, '$.truncated', json('true'), '$.pruned', json('true')) WHERE agent_id=?",
-				).run(agentId);
+					"UPDATE snapshots SET payload=json_set(payload, '$.truncated', json('true'), '$.pruned', json('true')) WHERE agent_id=? AND epoch=?",
+				).run(agentId, epoch);
 			}
 			return n;
 		});

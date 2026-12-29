@@ -37,12 +37,12 @@ export class PromptsRepo {
 		).run(p.promptId, agentId, p.kind, p.category, JSON.stringify(p), now, p.expiresAt ?? null);
 	}
 	/** Reabre un prompt que el relay había cancelado/expirado pero que el plugin sigue mostrando. */
-	reopen(id: string, p: PromptOpen): boolean {
+	reopen(id: string, p: PromptOpen, now = Date.now()): boolean {
 		return (
 			stmt(
 				this.db,
-				"UPDATE prompts SET state='open', resolved_at=NULL, resolved_by=NULL, answer=NULL, answered_by_device=NULL, answered_at=NULL, push_attempts=0, payload=?, expires_at=? WHERE id=? AND state IN ('cancelled','expired') AND resolved_by='relay_grace'",
-			).run(JSON.stringify(p), p.expiresAt ?? null, id).changes > 0
+				"UPDATE prompts SET state='open', created_at=?, resolved_at=NULL, resolved_by=NULL, answer=NULL, answered_by_device=NULL, answered_at=NULL, push_attempts=0, payload=?, expires_at=? WHERE id=? AND state IN ('cancelled','expired') AND resolved_by='relay_grace'",
+			).run(now, JSON.stringify(p), p.expiresAt ?? null, id).changes > 0
 		);
 	}
 	/** "Primera respuesta gana": transición atómica open → answered. */
@@ -72,10 +72,11 @@ export class PromptsRepo {
 			) => {
 				const prev = this.get(promptId);
 				if (!prev || (prev.state !== "open" && prev.state !== "answered")) return undefined;
+				const nextAnswer = resolvedBy === "remote" && answerJson === null ? prev.answer : answerJson;
 				const res = stmt(
 					this.db,
-					"UPDATE prompts SET state=?, resolved_by=?, resolved_at=?, answer=COALESCE(?, answer) WHERE id=? AND state IN ('open','answered')",
-				).run(nextState, resolvedBy, ts, answerJson, promptId);
+					"UPDATE prompts SET state=?, resolved_by=?, resolved_at=?, answer=? WHERE id=? AND state IN ('open','answered')",
+				).run(nextState, resolvedBy, ts, nextAnswer, promptId);
 				return res.changes > 0 ? prev : undefined;
 			},
 		);
@@ -109,7 +110,7 @@ export class PromptsRepo {
 	repushDue(now: number, intervalMs: number, maxAttempts: number): PromptRow[] {
 		return stmt(
 			this.db,
-			`SELECT * FROM prompts WHERE state='open' AND json_extract(payload,'$.danger')='high'
+			`SELECT * FROM prompts WHERE state='open' AND json_valid(payload) AND json_extract(payload,'$.danger')='high'
 				 AND push_attempts>=1 AND push_attempts<? AND ?-created_at >= push_attempts*?`,
 		).all(maxAttempts, now, intervalMs) as PromptRow[];
 	}

@@ -3,7 +3,6 @@ import {
 	carriesSealedText,
 	envelope,
 	hasSealed,
-	type Prompt,
 	type PromptOpen,
 	type PromptResolved,
 	type PromptState,
@@ -12,7 +11,7 @@ import type { Ctx } from "../context.js";
 import type { PromptRow } from "../db/repos/index.js";
 import { MINUTE } from "../util/time.js";
 import type { AppConn } from "../ws/conn.js";
-import { projectPromptForViewer, withoutSealedContent } from "./summaries.js";
+import { projectPromptForViewer } from "./summaries.js";
 
 export type AnswerOutcome =
 	| { ok: true; queued: boolean }
@@ -33,74 +32,57 @@ export class PromptService {
 		const agentRow = repos.agents.get(agentId);
 		if (agentRow?.archived_at != null) return;
 		const existing = repos.prompts.get(p.promptId);
+		const now = Date.now();
 		if (existing) {
 			if (existing.agent_id !== agentId) return;
 			if (
 				existing.state === "cancelled" &&
 				existing.resolved_by === "relay_grace" &&
-				repos.prompts.reopen(p.promptId, p)
+				repos.prompts.reopen(p.promptId, p, now)
 			) {
 				// el plugin reconectó con el diálogo aún abierto tras haberlo cancelado el relay
 			} else return;
-		} else repos.prompts.insert(agentId, { ...p, agentId }, Date.now());
+		} else repos.prompts.insert(agentId, { ...p, agentId }, now);
 		const row = repos.prompts.get(p.promptId)!;
 		this.c().log.info({ promptId: p.promptId, agentId, category: p.category, danger: p.danger }, "prompt abierto");
 		mesh.invalidate();
 		const opened = summaries.prompt(row);
 		const agentRedacted = agentRow?.redacted === 1;
-		const redactedForm = withoutSealedContent(opened as unknown as Record<string, unknown>) as unknown as Prompt;
-		// Redaction always takes precedence over sealed content; sealed prompts are scoped strictly to sealedFor+enc1 or sealedViews.
-		if (agentRedacted) {
-			hub.broadcastApps(envelope("prompt.opened", redactedForm), { mode: "foreground" });
-		} else if (Array.isArray(opened.sealedViews) && opened.sealedViews.length > 0) {
-			for (const c of hub.readyApps("foreground")) {
-				hub.sendApp(
-					c,
-					envelope("prompt.opened", projectPromptForViewer(opened, { deviceId: c.deviceId, enc1: c.enc1 === true })),
-				);
-			}
-		} else {
-			const carried = carriesSealedText(opened as Parameters<typeof carriesSealedText>[0]);
-			const sealedFor = typeof opened.sealedFor === "string" ? opened.sealedFor : null;
-			if (!carried) {
-				hub.broadcastApps(envelope("prompt.opened", projectPromptForViewer(opened, { deviceId: "", enc1: false })), {
-					mode: "foreground",
-				});
-			} else if (sealedFor) {
-				hub.broadcastApps(
-					envelope("prompt.opened", projectPromptForViewer(opened, { deviceId: sealedFor, enc1: true })),
-					{
-						mode: "foreground",
-						filter: (c: AppConn) => c.deviceId === sealedFor && c.enc1 === true,
-					},
-				);
-				hub.broadcastApps(envelope("prompt.opened", redactedForm), {
-					mode: "foreground",
-					filter: (c: AppConn) => c.deviceId !== sealedFor || c.enc1 !== true,
-				});
-			} else {
-				hub.broadcastApps(envelope("prompt.opened", redactedForm), { mode: "foreground" });
-			}
+		// Redaction always takes precedence over sealed content; per-viewer projection is delegated to projectPromptForViewer.
+		for (const c of hub.readyApps("foreground")) {
+			hub.sendApp(
+				c,
+				envelope(
+					"prompt.opened",
+					projectPromptForViewer(opened, { deviceId: c.deviceId, enc1: c.enc1 === true }, { redacted: agentRedacted }),
+				),
+			);
 		}
 		dispatcher.promptOpened(row);
 		publisher.agent(agentId);
 		if (agentRow) publisher.machine(agentRow.machine_id);
 	}
 
-	/** Comprueba si el dispositivo tiene permiso para responder un prompt sellado (`sealedViews` / `sealedFor`). */
+	/** Comprueba si el dispositivo tiene permiso para responder un prompt sellado (`sealedViews` / `sealedFor` / `push[]`). */
 	private isAuthorizedToAnswer(row: PromptRow, deviceId: string): boolean {
 		let payload: Partial<PromptOpen> | null = null;
 		try {
 			payload = JSON.parse(row.payload) as Partial<PromptOpen>;
 		} catch {
-			return true;
+			return false;
 		}
-		if (!payload || typeof payload !== "object") return true;
+		if (!payload || typeof payload !== "object") return false;
 		if (Array.isArray(payload.sealedViews) && payload.sealedViews.length > 0) {
 			return payload.sealedViews.some((v) => Boolean(v && v.deviceId === deviceId));
 		}
 		if (typeof payload.sealedFor === "string" && payload.sealedFor.length > 0) {
 			return payload.sealedFor === deviceId;
+		}
+		if (carriesSealedText(payload as Parameters<typeof carriesSealedText>[0])) {
+			if (Array.isArray(payload.push) && payload.push.length > 0) {
+				return payload.push.some((entry) => Boolean(entry && entry.deviceId === deviceId));
+			}
+			return false;
 		}
 		return true;
 	}
@@ -115,6 +97,10 @@ export class PromptService {
 		const { repos, hub } = this.c();
 		const row = repos.prompts.get(promptId);
 		if (!row) return { ok: false, reason: "not_found" };
+		const agent = repos.agents.get(row.agent_id);
+		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
+		if (!agent || !machine) return { ok: false, reason: "not_found" };
+		if (machine.revoked_at !== null) return { ok: false, reason: "forbidden" };
 		if (!this.isAuthorizedToAnswer(row, deviceId)) {
 			this.c().log.warn(
 				{ promptId, agentId: row.agent_id, deviceId },
@@ -284,6 +270,10 @@ export class PromptService {
 		for (const [id, req] of this.answerReqs) {
 			if (req.conn === conn) this.answerReqs.delete(id);
 		}
+	}
+
+	dispose(): void {
+		this.answerReqs.clear();
 	}
 
 	/** Expira respuestas 'answered' sin entregar pasadas `before` y notifica a las apps. */

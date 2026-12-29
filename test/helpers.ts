@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Envelope, newMessageId, WIRE_VERSION } from "@j3pf/rp-protocol";
+import { type Envelope, newMessageId, type PromptOpen, WIRE_VERSION } from "@j3pf/rp-protocol";
 import { WebSocket } from "ws";
 import { type Config, parseConfig } from "../src/config.js";
 import type { ApnsMessage, ApnsSender } from "../src/push/apns.js";
@@ -324,7 +324,7 @@ export async function connectApp(
 	return { client, welcome };
 }
 
-export const promptBody = (agentId: string, over: Record<string, any> = {}) => ({
+export const promptBody = (agentId: string, over: Record<string, any> = {}): PromptOpen => ({
 	promptId: newMessageId(),
 	agentId,
 	kind: "confirm",
