@@ -166,9 +166,14 @@ export class LongPollRegistry {
 	constructor(
 		private c: () => Ctx,
 		private idleMs = MINUTE,
+		private getActiveWsCount?: () => number,
 	) {
 		this.sweeper = setInterval(() => this.sweep(), 10_000);
 		this.sweeper.unref();
+	}
+
+	get size(): number {
+		return this.sessions.size;
 	}
 
 	/** Un `POST /v1/agent/send`: procesa el lote; un `agent.hello` crea/reemplaza la sesión. */
@@ -191,9 +196,23 @@ export class LongPollRegistry {
 					rejected++;
 					continue;
 				}
-				if (!this.sessions.has(agentId) && this.sessions.size >= this.c().config.limits.maxWsTotal) {
-					rejected++;
-					continue;
+				if (!this.sessions.has(agentId)) {
+					const { hub, config } = this.c();
+					let longPollInHub = 0;
+					for (const a of hub.agents.values()) {
+						if (a.transport === "longpoll") longPollInHub += 1;
+					}
+					const activeWs = this.getActiveWsCount?.() ?? 0;
+					const totalActive = Math.max(activeWs, hub.size - longPollInHub) + this.sessions.size;
+					if (totalActive >= config.limits.maxWsTotal) {
+						rejected++;
+						continue;
+					}
+					const machineTotal = hub.agentsOfMachine(machine.id).length + (hub.hosts.has(machine.id) ? 1 : 0);
+					if (machineTotal >= config.limits.maxWsPerMachine) {
+						rejected++;
+						continue;
+					}
 				}
 				const conn = new LongPollConn(machine.id, this.c().config.limits.hardBufferedBytes);
 				const session = new AgentSession(this.c, conn, machine);

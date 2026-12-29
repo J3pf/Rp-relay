@@ -24,6 +24,8 @@ export async function runRetention(c: Ctx, now = Date.now()): Promise<RetentionS
 	const stale = repos.agents.purgeOffline(now - L.offlineAgentRetentionDays * DAY);
 	for (const id of stale) {
 		c.agents.clearGrace(id);
+		c.agents.clearAgentState(id);
+		c.mesh.clearAgent(id);
 		c.hub.clearAgentSubscribers(id);
 		c.messages.forget(id);
 		publisher.agentRemoved(id);

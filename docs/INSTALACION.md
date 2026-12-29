@@ -117,7 +117,7 @@ El teléfono necesita Tailscale activo. FCM, si lo configuras, sigue funcionando
 | `limits.hostRequestTimeoutMs` | `15000` | `RP_HOST_REQUEST_TIMEOUT_MS` | Tiempo máximo de espera por respuesta RPC de `rp-host` |
 | `limits.helloTimeoutMs` | `10000` | `RP_HELLO_TIMEOUT_MS` | Tiempo máximo para recibir `*.hello` tras abrir una conexión WS |
 | `limits.pairAttemptsPerMinute` | `5` | `RP_PAIR_ATTEMPTS_PER_MINUTE` | Intentos de emparejamiento por IP y minuto |
-| `limits.maxWsPerDevice` / `maxWsPerMachine` / `maxWsTotal` | `32` / límite por máquina / `1024` | `RP_MAX_WS_PER_DEVICE` / `RP_MAX_WS_PER_MACHINE` / `RP_MAX_WS_TOTAL` | Límites de conexiones WS concurrentes por dispositivo, por máquina y totales |
+| `limits.maxWsPerDevice` / `maxWsPerMachine` / `maxWsTotal` | `32` / `64` / `1024` | `RP_MAX_WS_PER_DEVICE` / `RP_MAX_WS_PER_MACHINE` / `RP_MAX_WS_TOTAL` | Límites de conexiones WS concurrentes por dispositivo, por máquina y totales |
 | `limits.directPingMs` / `directPongTimeoutMs` | `300000` (`45000` en `single-host`) / `20000` | `RP_DIRECT_PING_MS` / `RP_DIRECT_PONG_TIMEOUT_MS` | Intervalo de ping y espera de pong WS en canal `mode=direct` |
 
 ## Firebase (opcional: sólo mejora la batería del teléfono)

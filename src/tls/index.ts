@@ -51,10 +51,24 @@ const hasControlChar = (s: string): boolean => {
 export class AcmeChallengeServer {
 	private tokens = new Map<string, string>();
 	private server: Server | null = null;
+	private readonly baseUrl: URL | null;
 	constructor(
-		private publicUrl: string,
+		publicUrl: string,
 		private log: Logger,
-	) {}
+	) {
+		let parsed: URL | null = null;
+		try {
+			const candidate = new URL(publicUrl);
+			if (candidate.protocol === "http:" || candidate.protocol === "https:") {
+				parsed = candidate;
+			} else {
+				this.log.warn({ publicUrl }, "publicUrl de ACME con esquema inválido; se desactiva la redirección HTTP");
+			}
+		} catch {
+			this.log.warn({ publicUrl }, "publicUrl de ACME inválida; se desactiva la redirección HTTP");
+		}
+		this.baseUrl = parsed;
+	}
 	set(token: string, keyAuth: string): void {
 		this.tokens.set(token, keyAuth);
 	}
@@ -74,7 +88,11 @@ export class AcmeChallengeServer {
 				res.writeHead(200, { "Content-Type": "text/plain" }).end(ka);
 				return;
 			}
-			const parsed = new URL(this.publicUrl);
+			if (!this.baseUrl) {
+				res.writeHead(404, { "Content-Type": "text/plain" }).end("not found");
+				return;
+			}
+			const parsed = new URL(this.baseUrl.href);
 			const safePath = rawUrl.replace(/^\/+/, "/");
 			const qIdx = safePath.indexOf("?");
 			if (qIdx >= 0) {

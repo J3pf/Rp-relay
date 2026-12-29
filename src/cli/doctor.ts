@@ -1,15 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, statfsSync, statSync } from "node:fs";
 import { listBackups } from "../backup/index.js";
-import {
-	adminTokenPath,
-	backupsDir,
-	blobsDir,
-	configPath,
-	DEFAULT_CONFIG_PATH,
-	dbPath,
-	loadConfig,
-} from "../config.js";
+import { adminTokenPath, backupsDir, blobsDir, configPath, dbPath, loadConfig } from "../config.js";
 import { openDb } from "../db/index.js";
 import { currentVersion, readMigrations } from "../db/migrate.js";
 import { isFileTls } from "../tls/index.js";
@@ -257,5 +249,3 @@ export async function doctor(_argv: string[]): Promise<void> {
 	);
 	if (fails) process.exitCode = 1;
 }
-
-export { DEFAULT_CONFIG_PATH };

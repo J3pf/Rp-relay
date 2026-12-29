@@ -10,6 +10,7 @@ import { isLoopbackAddress, normalizeIp } from "../util/loopback.js";
 import { MINUTE } from "../util/time.js";
 import { handleAgentSocket } from "./agentGateway.js";
 import { handleAppSocket } from "./appGateway.js";
+import { truncateUtf8Bytes } from "./conn.js";
 import { handleHostSocket } from "./hostGateway.js";
 
 type UpgradeServer = Pick<Server, "on" | "off">;
@@ -17,6 +18,17 @@ type TrustMatcher = (addr: string, hopIndex: number) => boolean;
 
 const MAX_FAILED_UPGRADES_PER_MIN = 30;
 const MAX_FAILED_UPGRADE_ENTRIES = 1_000;
+export const MAX_PENDING_UNAUTH_CLOSES = 64;
+
+export interface WebSocketServerHandle {
+	close(): void;
+	readonly activeCount: number;
+}
+
+export interface AttachWebSocketsOptions {
+	getLongPollCount?: () => number;
+	maxPendingUnauthCloses?: number;
+}
 
 function addTrustRule(bl: BlockList, token: string): void {
 	const lower = token.toLowerCase();
@@ -97,7 +109,11 @@ function resolveRemoteIp(req: IncomingMessage, isTrusted: TrustMatcher): string 
  * Con token inválido se completa el upgrade y se cierra con `4001`, para que el cliente reciba el código
  * (PROTOCOLO §1: "no reconectar").
  */
-export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close(): void } {
+export function attachWebSockets(
+	server: UpgradeServer,
+	c: () => Ctx,
+	opts: AttachWebSocketsOptions = {},
+): WebSocketServerHandle {
 	const wss = new WebSocketServer({
 		noServer: true,
 		maxPayload: MAX_FRAME_BYTES,
@@ -110,9 +126,47 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 	});
 
 	const activeWs = new Set<WebSocket>();
+	const activeByMachine = new Map<string, number>();
+	let pendingUnauthCloses = 0;
+	const maxPendingUnauthCloses = opts.maxPendingUnauthCloses ?? MAX_PENDING_UNAUTH_CLOSES;
 	const failedUpgrades = new Map<string, { count: number; resetAt: number }>();
 	let cachedTrustSpec: boolean | number | string | undefined;
 	let cachedTrustMatcher: TrustMatcher = () => false;
+
+	const countTotalActive = (ctx: Ctx): number => {
+		let longPollInHub = 0;
+		for (const a of ctx.hub.agents.values()) {
+			if (a.transport === "longpoll") longPollInHub += 1;
+		}
+		const longPollCount = opts.getLongPollCount ? opts.getLongPollCount() : longPollInHub;
+		const nonLongPollHub = ctx.hub.size - longPollInHub;
+		return Math.max(activeWs.size, nonLongPollHub) + longPollCount;
+	};
+
+	const countMachineActive = (ctx: Ctx, machineId: string): number => {
+		const wsCount = activeByMachine.get(machineId) ?? 0;
+		let lpCount = 0;
+		const hubAgents = ctx.hub.agentsOfMachine(machineId);
+		for (const a of hubAgents) {
+			if (a.transport === "longpoll") lpCount += 1;
+		}
+		const hubMachineCount = hubAgents.length + (ctx.hub.hosts.has(machineId) ? 1 : 0);
+		return Math.max(wsCount + lpCount, hubMachineCount);
+	};
+
+	const trackMachineWs = (ws: WebSocket, machineId: string): void => {
+		activeByMachine.set(machineId, (activeByMachine.get(machineId) ?? 0) + 1);
+		let released = false;
+		const release = () => {
+			if (released) return;
+			released = true;
+			const next = (activeByMachine.get(machineId) ?? 1) - 1;
+			if (next <= 0) activeByMachine.delete(machineId);
+			else activeByMachine.set(machineId, next);
+		};
+		ws.once("close", release);
+		if (ws.readyState === ws.CLOSED) release();
+	};
 
 	const getTrustMatcher = (spec: boolean | number | string): TrustMatcher => {
 		if (cachedTrustSpec !== spec) {
@@ -156,7 +210,7 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 		checkLimits: ((row: T) => string | null) | null,
 		onAuthed: (ws: WebSocket, row: T) => void,
 	) => {
-		if (Math.max(activeWs.size, ctx.hub.size) >= ctx.config.limits.maxWsTotal) {
+		if (countTotalActive(ctx) >= ctx.config.limits.maxWsTotal) {
 			reject("503 Service Unavailable");
 			return;
 		}
@@ -165,15 +219,40 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 				reject("429 Too Many Requests");
 				return;
 			}
-			wss.handleUpgrade(req, socket, head, (ws) => {
-				ws.on("error", () => {});
-				const timer = setTimeout(() => {
-					if (ws.readyState !== ws.CLOSED) ws.terminate();
-				}, 2_000);
-				timer.unref();
-				ws.once("close", () => clearTimeout(timer));
-				ws.close(CloseCode.Unauthorized, `unauthorized: ${auth.reason}`);
-			});
+			if (pendingUnauthCloses >= maxPendingUnauthCloses) {
+				socket.destroy();
+				return;
+			}
+			pendingUnauthCloses += 1;
+			let released = false;
+			const release = () => {
+				if (released) return;
+				released = true;
+				pendingUnauthCloses = Math.max(0, pendingUnauthCloses - 1);
+			};
+			socket.once("close", release);
+			try {
+				wss.handleUpgrade(req, socket, head, (ws) => {
+					ws.on("error", () => {});
+					const timer = setTimeout(() => {
+						if (ws.readyState !== ws.CLOSED) ws.terminate();
+					}, 2_000);
+					timer.unref();
+					ws.once("close", () => {
+						clearTimeout(timer);
+						release();
+					});
+					if (ws.readyState === ws.CLOSED) {
+						clearTimeout(timer);
+						release();
+						return;
+					}
+					ws.close(CloseCode.Unauthorized, truncateUtf8Bytes(`unauthorized: ${auth.reason}`, 123));
+				});
+			} catch {
+				release();
+				socket.destroy();
+			}
 			return;
 		}
 		const limitErr = checkLimits?.(auth.row);
@@ -208,14 +287,38 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 		const remoteIp = resolveRemoteIp(req, getTrustMatcher(effectiveTrustProxy(ctx.config)));
 		switch (url.pathname) {
 			case "/ws/agent":
-				upgradeAuth(req, socket, head, ctx, remoteIp, reject, ctx.auth.machine(req.headers), null, (ws, row) => {
-					handleAgentSocket(c, ws, row);
-				});
+				upgradeAuth(
+					req,
+					socket,
+					head,
+					ctx,
+					remoteIp,
+					reject,
+					ctx.auth.machine(req.headers),
+					(row) =>
+						countMachineActive(ctx, row.id) >= ctx.config.limits.maxWsPerMachine ? "503 Service Unavailable" : null,
+					(ws, row) => {
+						trackMachineWs(ws, row.id);
+						handleAgentSocket(c, ws, row);
+					},
+				);
 				return;
 			case "/ws/host":
-				upgradeAuth(req, socket, head, ctx, remoteIp, reject, ctx.auth.machine(req.headers), null, (ws, row) => {
-					handleHostSocket(c, ws, row);
-				});
+				upgradeAuth(
+					req,
+					socket,
+					head,
+					ctx,
+					remoteIp,
+					reject,
+					ctx.auth.machine(req.headers),
+					(row) =>
+						countMachineActive(ctx, row.id) >= ctx.config.limits.maxWsPerMachine ? "503 Service Unavailable" : null,
+					(ws, row) => {
+						trackMachineWs(ws, row.id);
+						handleHostSocket(c, ws, row);
+					},
+				);
 				return;
 			case "/ws/app": {
 				const mode = url.searchParams.get("mode") === "direct" ? "direct" : "foreground";
@@ -242,9 +345,14 @@ export function attachWebSockets(server: UpgradeServer, c: () => Ctx): { close()
 
 	server.on("upgrade", onUpgrade);
 	return {
+		get activeCount(): number {
+			return activeWs.size;
+		},
 		close() {
 			server.off("upgrade", onUpgrade);
 			activeWs.clear();
+			activeByMachine.clear();
+			pendingUnauthCloses = 0;
 			for (const client of wss.clients) client.terminate();
 			wss.close();
 		},

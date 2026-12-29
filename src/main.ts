@@ -7,14 +7,19 @@ export async function serve(): Promise<Relay> {
 	const config = loadConfig();
 	const log = createLogger(config.logLevel);
 	const relay = await Relay.create({ config, log });
-	await relay.start();
+	try {
+		await relay.start();
+	} catch (err) {
+		await relay.stop().catch(() => {});
+		throw err;
+	}
 
 	let closing = false;
 	const shutdown = (reason: string, code = 0) => {
 		if (closing) return;
 		closing = true;
 		log.info({ reason }, "cerrando");
-		const force = setTimeout(() => process.exit(code || 1), 10_000);
+		const force = setTimeout(() => process.exit(code || 1), 20_000);
 		force.unref();
 		relay
 			.stop()

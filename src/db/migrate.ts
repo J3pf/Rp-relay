@@ -37,7 +37,8 @@ export function pendingMigrations(db: Database, dir = MIGRATIONS_DIR): Migration
 }
 
 /**
- * Aplica las migraciones pendientes, cada una en su propia transacción.
+ * Aplica las migraciones pendientes, cada una en su propia transacción `BEGIN IMMEDIATE`
+ * re-verificando `schema_migrations` bajo bloqueo de escritura para evitar carreras al arrancar.
  * `beforeApply` permite hacer una copia de seguridad previa (reversibilidad) sólo si hay algo que aplicar.
  */
 export function migrate(
@@ -48,16 +49,19 @@ export function migrate(
 	if (pending.length === 0) return [];
 	opts.beforeApply?.(pending);
 	const applied: number[] = [];
+	const applyOne = db.transaction((m: MigrationFile): boolean => {
+		const exists = db.prepare("SELECT 1 FROM schema_migrations WHERE version = ?").get(m.version);
+		if (exists) return false;
+		db.exec(m.sql);
+		db.prepare("INSERT INTO schema_migrations(version, name, applied_at) VALUES (?,?,?)").run(
+			m.version,
+			m.name,
+			Date.now(),
+		);
+		return true;
+	});
 	for (const m of pending) {
-		db.transaction(() => {
-			db.exec(m.sql);
-			db.prepare("INSERT INTO schema_migrations(version, name, applied_at) VALUES (?,?,?)").run(
-				m.version,
-				m.name,
-				Date.now(),
-			);
-		})();
-		applied.push(m.version);
+		if (applyOne.immediate(m)) applied.push(m.version);
 	}
 	return applied;
 }

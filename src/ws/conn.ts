@@ -58,6 +58,26 @@ export interface HostConn extends Conn {
 
 const SLOW_CONSUMER_TERMINATE_MS = 500;
 const CLOSE_TERMINATE_MS = 2_000;
+const MAX_CLOSE_REASON_BYTES = 123;
+
+export const DEFAULT_WS_RATE_CAPACITY = 300;
+export const DEFAULT_WS_RATE_REFILL_PER_SEC = 150;
+export const WS_RATE_LIMITED_CLOSE_CODE = 4029;
+
+/** Truncates a string to at most `maxBytes` UTF-8 bytes without splitting multi-byte sequences or surrogate pairs. */
+export function truncateUtf8Bytes(str: string, maxBytes: number): string {
+	if (maxBytes <= 0 || str.length === 0) return "";
+	if (Buffer.byteLength(str, "utf8") <= maxBytes) return str;
+	let out = "";
+	let bytes = 0;
+	for (const ch of str) {
+		const chBytes = Buffer.byteLength(ch, "utf8");
+		if (bytes + chBytes > maxBytes) break;
+		out += ch;
+		bytes += chBytes;
+	}
+	return out;
+}
 
 export class WsConn implements Conn {
 	closed = false;
@@ -95,7 +115,8 @@ export class WsConn implements Conn {
 		try {
 			if (this.socket.readyState === WebSocket.OPEN || this.socket.readyState === WebSocket.CONNECTING) {
 				const stalled = code === CloseCode.TryAgainLater && this.socket.bufferedAmount > this.hardBufferedBytes;
-				this.socket.close(code, reason?.slice(0, 120));
+				const safeReason = reason !== undefined ? truncateUtf8Bytes(reason, MAX_CLOSE_REASON_BYTES) : undefined;
+				this.socket.close(code, safeReason);
 				this.scheduleTerminate(stalled ? SLOW_CONSUMER_TERMINATE_MS : CLOSE_TERMINATE_MS);
 			}
 		} catch {
@@ -128,14 +149,41 @@ export function bindWsGateway(opts: {
 	onEnvelope: (env: Envelope, frameBytes: number) => void;
 	onClose: (code: number) => void;
 	onError: (err: Error) => void;
+	rateLimit?: { capacity: number; refillPerSec: number } | false;
 }): void {
 	const helloTimer = setTimeout(() => {
 		if (!opts.isReady()) opts.conn.close(CloseCode.InvalidFrame, "hello timeout");
 	}, opts.helloTimeoutMs);
 	helloTimer.unref();
 
+	const rl =
+		opts.rateLimit === false
+			? null
+			: (opts.rateLimit ?? {
+					capacity: DEFAULT_WS_RATE_CAPACITY,
+					refillPerSec: DEFAULT_WS_RATE_REFILL_PER_SEC,
+				});
+	let tokens = rl ? rl.capacity : 0;
+	let lastRefillAt = Date.now();
+	const consumeToken = (): boolean => {
+		if (!rl) return true;
+		const now = Date.now();
+		if (now > lastRefillAt) {
+			tokens = Math.min(rl.capacity, tokens + ((now - lastRefillAt) / 1000) * rl.refillPerSec);
+			lastRefillAt = now;
+		}
+		if (tokens < 1) return false;
+		tokens -= 1;
+		return true;
+	};
+
 	opts.socket.on("message", (data, isBinary) => {
 		if (opts.conn.closed) return;
+		if (!consumeToken()) {
+			opts.conn.send(errorEnvelope(ErrorCode.RateLimited, "demasiados mensajes por segundo"));
+			opts.conn.close(WS_RATE_LIMITED_CLOSE_CODE, "rate limited");
+			return;
+		}
 		if (isBinary) {
 			opts.conn.send(errorEnvelope(ErrorCode.BadRequest, "sólo se admiten frames de texto"));
 			opts.conn.close(CloseCode.InvalidFrame, "binary frame");
@@ -260,6 +308,12 @@ export function startHeartbeat(
 		try {
 			socket.ping();
 		} catch {
+			stop();
+			try {
+				socket.terminate();
+			} catch {
+				// ignore terminate error on broken socket
+			}
 			return;
 		}
 		pongTimer ??= setTimeout(() => socket.terminate(), pongMs);

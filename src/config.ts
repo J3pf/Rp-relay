@@ -19,6 +19,7 @@ const Limits = Type.Object({
 	helloTimeoutMs: Type.Integer({ minimum: 50, default: 10_000 }),
 	pairAttemptsPerMinute: Type.Integer({ minimum: 1, default: 5 }),
 	maxWsPerDevice: Type.Integer({ minimum: 1, default: 32 }),
+	maxWsPerMachine: Type.Integer({ minimum: 1, default: 64 }),
 	maxWsTotal: Type.Integer({ minimum: 1, default: 1024 }),
 	directPingMs: Type.Integer({ minimum: 1000, default: 300_000 }),
 	directPongTimeoutMs: Type.Integer({ minimum: 1000, default: 20_000 }),
@@ -106,6 +107,7 @@ function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	if (env.RP_RELAY_NAME) c.relayName = env.RP_RELAY_NAME;
 	if (env.LOG_LEVEL) c.logLevel = env.LOG_LEVEL;
 	else if (env.RP_LOG_LEVEL) c.logLevel = env.RP_LOG_LEVEL;
+	if (env.RP_PROFILE) c.profile = env.RP_PROFILE;
 	if (env.RP_TRUST_PROXY?.trim()) c.trustProxy = parseTrustProxy(env.RP_TRUST_PROXY);
 	if (env.RP_FCM_SERVICE_ACCOUNT_FILE) c.fcm = { serviceAccountFile: env.RP_FCM_SERVICE_ACCOUNT_FILE };
 	const apns = { ...(c.apns ?? {}) };
@@ -138,8 +140,14 @@ function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	if (env.RP_USER_MESSAGE_TIMEOUT_MS) c.limits.userMessageTimeoutMs = Number(env.RP_USER_MESSAGE_TIMEOUT_MS);
 	if (env.RP_MAX_BUFFERED_BYTES) c.limits.maxBufferedBytes = Number(env.RP_MAX_BUFFERED_BYTES);
 	if (env.RP_HARD_BUFFERED_BYTES) c.limits.hardBufferedBytes = Number(env.RP_HARD_BUFFERED_BYTES);
+	if (env.RP_HOST_REQUEST_TIMEOUT_MS) c.limits.hostRequestTimeoutMs = Number(env.RP_HOST_REQUEST_TIMEOUT_MS);
+	if (env.RP_HELLO_TIMEOUT_MS) c.limits.helloTimeoutMs = Number(env.RP_HELLO_TIMEOUT_MS);
 	if (env.RP_PAIR_ATTEMPTS_PER_MINUTE) c.limits.pairAttemptsPerMinute = Number(env.RP_PAIR_ATTEMPTS_PER_MINUTE);
+	if (env.RP_MAX_WS_PER_DEVICE) c.limits.maxWsPerDevice = Number(env.RP_MAX_WS_PER_DEVICE);
+	if (env.RP_MAX_WS_PER_MACHINE) c.limits.maxWsPerMachine = Number(env.RP_MAX_WS_PER_MACHINE);
+	if (env.RP_MAX_WS_TOTAL) c.limits.maxWsTotal = Number(env.RP_MAX_WS_TOTAL);
 	if (env.RP_DIRECT_PING_MS) c.limits.directPingMs = Number(env.RP_DIRECT_PING_MS);
+	if (env.RP_DIRECT_PONG_TIMEOUT_MS) c.limits.directPongTimeoutMs = Number(env.RP_DIRECT_PONG_TIMEOUT_MS);
 	return c;
 }
 
@@ -162,7 +170,19 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
 		const errs = [...Value.Errors(ConfigSchema, cleaned)].map((e) => `${e.path || "/"}: ${e.message}`);
 		throw new Error(`configuración inválida:\n  ${errs.join("\n  ")}`);
 	}
-	return cleaned as Config;
+	const cfg = cleaned as Config;
+	if (cfg.publicUrl.length > 0) {
+		let parsedUrl: URL;
+		try {
+			parsedUrl = new URL(cfg.publicUrl);
+		} catch {
+			throw new Error(`configuración inválida:\n  /publicUrl: URL inválida (${cfg.publicUrl})`);
+		}
+		if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+			throw new Error(`configuración inválida:\n  /publicUrl: debe usar esquema http: o https: (${cfg.publicUrl})`);
+		}
+	}
+	return cfg;
 }
 
 export function loadConfig(path: string = configPath(), env: NodeJS.ProcessEnv = process.env): Config {

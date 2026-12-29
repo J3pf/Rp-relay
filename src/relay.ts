@@ -35,7 +35,7 @@ import { sdNotify, watchdogIntervalMs } from "./util/sd.js";
 import { HOUR, MINUTE } from "./util/time.js";
 import { LongPollRegistry } from "./ws/agentGateway.js";
 import { Hub } from "./ws/hub.js";
-import { attachWebSockets } from "./ws/index.js";
+import { attachWebSockets, type WebSocketServerHandle } from "./ws/index.js";
 
 export interface RelayOptions {
 	config: Config;
@@ -64,7 +64,7 @@ export class Relay {
 	readonly ctx: Ctx;
 	readonly db: DB;
 	private app?: FastifyInstance;
-	private ws?: { close(): void };
+	private ws?: WebSocketServerHandle;
 	private longPoll?: LongPollRegistry;
 	private timers: NodeJS.Timeout[] = [];
 	private inFlightTasks = new Set<Promise<void>>();
@@ -89,67 +89,76 @@ export class Relay {
 		mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
 		const dbFile = dbPath(config);
 		const db = openDb(dbFile);
-		chmodDbFiles(dbFile);
-		migrate(db, {
-			beforeApply: (pending) => {
-				// reversibilidad: copia previa a aplicar migraciones sobre una base con datos
-				const hasData = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='devices'").get();
-				if (hasData) {
-					const f = backupNow(db, backupsDir(config));
-					log.info({ file: f, migrations: pending.map((m) => m.name) }, "copia previa a la migración");
-				}
-			},
-		});
-		const repos = new Repos(db);
-		repos.meta.relayId();
-		chmodDbFiles(dbFile);
-		if (config.profile !== "single-host") ensureAdminToken(config);
+		try {
+			chmodDbFiles(dbFile);
+			migrate(db, {
+				beforeApply: (pending) => {
+					// reversibilidad: copia previa a aplicar migraciones sobre una base con datos
+					const hasData = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='devices'").get();
+					if (hasData) {
+						const f = backupNow(db, backupsDir(config));
+						log.info({ file: f, migrations: pending.map((m) => m.name) }, "copia previa a la migración");
+					}
+				},
+			});
+			const repos = new Repos(db);
+			repos.meta.relayId();
+			chmodDbFiles(dbFile);
+			if (config.profile !== "single-host") ensureAdminToken(config);
 
-		const ctx = {} as Ctx;
-		const get = () => ctx;
-		const hub = new Hub({
-			maxBufferedBytes: config.limits.maxBufferedBytes,
-			hardBufferedBytes: config.limits.hardBufferedBytes,
-		});
-		let fcm: FcmSender | null = null;
-		if (opts.fcmSender !== undefined) fcm = opts.fcmSender;
-		else if (config.fcm) {
-			try {
-				fcm = await createFirebaseSender(config.fcm.serviceAccountFile, log);
-			} catch (e) {
-				log.error({ err: (e as Error).message }, "FCM no disponible; se continúa sólo con el canal directo");
+			const ctx = {} as Ctx;
+			const get = () => ctx;
+			const hub = new Hub({
+				maxBufferedBytes: config.limits.maxBufferedBytes,
+				hardBufferedBytes: config.limits.hardBufferedBytes,
+			});
+			let fcm: FcmSender | null = null;
+			if (opts.fcmSender !== undefined) fcm = opts.fcmSender;
+			else if (config.fcm) {
+				try {
+					fcm = await createFirebaseSender(config.fcm.serviceAccountFile, log);
+				} catch (e) {
+					log.error({ err: (e as Error).message }, "FCM no disponible; se continúa sólo con el canal directo");
+				}
 			}
-		}
-		let apns: ApnsSender | null = null;
-		if (opts.apnsSender !== undefined) apns = opts.apnsSender;
-		else if (config.apns) {
-			try {
-				apns = createApnsSender(config.apns);
-			} catch (e) {
-				log.error({ err: (e as Error).message }, "APNs no disponible; se continúa sólo con los canales disponibles");
+			let apns: ApnsSender | null = null;
+			if (opts.apnsSender !== undefined) apns = opts.apnsSender;
+			else if (config.apns) {
+				try {
+					apns = createApnsSender(config.apns);
+				} catch (e) {
+					log.error({ err: (e as Error).message }, "APNs no disponible; se continúa sólo con los canales disponibles");
+				}
 			}
+			Object.assign(ctx, {
+				config,
+				log,
+				repos,
+				hub,
+				auth: new Authenticator(repos),
+				pairing: new PairingService(repos, config.relayName, () => ctx.agents.broadcastDevicesDirectory()),
+				summaries: new Summaries(get),
+				publisher: new Publisher(get),
+				agents: new AgentService(get),
+				prompts: new PromptService(get),
+				messages: new MessageService(get),
+				mesh: new MeshService(get),
+				history: new HistoryService(get),
+				hosts: new HostService(get),
+				preview: new PreviewService(get),
+				entities: new EntityService(get),
+				dispatcher: new PushDispatcher(get, log, fcm, apns),
+				blobs: new BlobStore(blobsDir(config), repos, config.limits),
+			} satisfies Ctx);
+			return new Relay(config, log, db, ctx, opts);
+		} catch (err) {
+			try {
+				if (db.open) db.close();
+			} catch {
+				// ignore close error during failed Relay.create()
+			}
+			throw err;
 		}
-		Object.assign(ctx, {
-			config,
-			log,
-			repos,
-			hub,
-			auth: new Authenticator(repos),
-			pairing: new PairingService(repos, config.relayName, () => ctx.agents.broadcastDevicesDirectory()),
-			summaries: new Summaries(get),
-			publisher: new Publisher(get),
-			agents: new AgentService(get),
-			prompts: new PromptService(get),
-			messages: new MessageService(get),
-			mesh: new MeshService(get),
-			history: new HistoryService(get),
-			hosts: new HostService(get),
-			preview: new PreviewService(get),
-			entities: new EntityService(get),
-			dispatcher: new PushDispatcher(get, log, fcm, apns),
-			blobs: new BlobStore(blobsDir(config), repos, config.limits),
-		} satisfies Ctx);
-		return new Relay(config, log, db, ctx, opts);
 	}
 
 	/** Dirección real tras `start()` (útil con puerto 0). */
@@ -188,9 +197,15 @@ export class Relay {
 				this.tlsActive = true;
 			}
 
-			this.longPoll = new LongPollRegistry(() => ctx);
+			this.longPoll = new LongPollRegistry(
+				() => ctx,
+				undefined,
+				() => this.ws?.activeCount ?? 0,
+			);
 			this.app = await buildHttp({ config, log, c: () => ctx, longPoll: this.longPoll, https: tlsMaterial });
-			this.ws = attachWebSockets(this.app.server, () => ctx);
+			this.ws = attachWebSockets(this.app.server, () => ctx, {
+				getLongPollCount: () => this.longPoll?.size ?? 0,
+			});
 			await this.app.listen({ host: config.listen.host, port: config.listen.port });
 			ctx.agents.boot();
 			log.info(
@@ -231,10 +246,12 @@ export class Relay {
 		this.acme = null;
 		if (acme) await run("acme", () => acme.close());
 		await run("agents", () => this.ctx.agents.dispose());
+		await run("prompts", () => this.ctx.prompts.dispose());
 		await run("messages", () => this.ctx.messages.dispose());
 		await run("publisher", () => this.ctx.publisher.dispose());
 		await run("mesh", () => this.ctx.mesh.dispose());
 		await run("hosts", () => this.ctx.hosts.dispose());
+		await run("preview", () => this.ctx.preview.dispose());
 		await run("dispatcher", () => this.ctx.dispatcher.close());
 		this.tlsActive = false;
 	}
@@ -285,7 +302,12 @@ export class Relay {
 		if (config.profile !== "single-host") {
 			if (config.backup.enabled) {
 				this.every(config.backup.intervalMinutes * MINUTE, async () => {
-					await this.backupAsync();
+					try {
+						await this.backupAsync();
+					} catch (e) {
+						if (this.stopped) return;
+						throw e;
+					}
 				});
 			}
 			const wd = watchdogIntervalMs();
@@ -297,16 +319,20 @@ export class Relay {
 			}
 			if (config.tls && !isFileTls(config.tls) && this.acme) {
 				this.every(12 * HOUR, async () => {
+					if (this.stopped || !this.app || !this.acme) return;
 					const f = join(config.dataDir, "acme", "fullchain.pem");
 					if (!existsSync(f) || !needsRenewal(readFileSync(f))) return;
-					const m = await ensureAcmeCert(config, this.acme!, log, true);
+					const m = await ensureAcmeCert(config, this.acme, log, true);
+					if (this.stopped || !this.app) return;
 					this.setSecureContext({ key: m.key, cert: m.cert });
 					log.info("certificado ACME renovado");
 				});
 			} else if (config.tls && isFileTls(config.tls)) {
 				const t = config.tls;
 				this.every(12 * HOUR, () => {
+					if (this.stopped || !this.app) return;
 					const m = loadFileTls(t);
+					if (this.stopped || !this.app) return;
 					this.setSecureContext({ key: m.key, cert: m.cert });
 				});
 			}
@@ -314,8 +340,9 @@ export class Relay {
 	}
 
 	private setSecureContext(options: { key: Buffer; cert: Buffer }): void {
+		if (this.stopped || !this.app) return;
 		// SAFETY: The app server is a TLS server in the renewal branches that call this method.
-		const server = this.app!.server as unknown as {
+		const server = this.app.server as unknown as {
 			setSecureContext(options: Record<string, unknown>): void;
 		};
 		server.setSecureContext(options);
@@ -331,7 +358,8 @@ export class Relay {
 
 	async backupAsync(): Promise<string> {
 		const dir = backupsDir(this.config);
-		const f = await backupNowAsync(this.db, dir);
+		const f = await backupNowAsync(this.db, dir, new Date(), { shouldAbort: () => this.stopped });
+		if (this.stopped) return f;
 		const pruned = await pruneBackupsAsync(dir, this.config.backup.keepDays);
 		this.log.info({ file: f, pruned }, "copia de seguridad creada");
 		return f;
@@ -378,18 +406,21 @@ export class Relay {
 				await this.acme?.close();
 			});
 			await runStep("agents", () => ctx.agents.dispose());
+			await runStep("prompts", () => ctx.prompts.dispose());
 			await runStep("messages", () => ctx.messages.dispose());
 			await runStep("publisher", () => ctx.publisher.dispose());
 			await runStep("mesh", () => ctx.mesh.dispose());
 			await runStep("hosts", () => ctx.hosts.dispose());
-			await runStep("dispatcher", () => ctx.dispatcher.close());
+			await runStep("preview", () => ctx.preview.dispose());
+			await runStep("dispatcher_close", () => ctx.dispatcher.close());
+			await runStep("dispatcher_drain", () => ctx.dispatcher.drain(5_000));
 			if (this.inFlightTasks.size > 0) {
 				await runStep("in_flight_tasks", async () => {
 					let timer: NodeJS.Timeout | undefined;
 					await Promise.race([
 						Promise.allSettled([...this.inFlightTasks]),
 						new Promise<void>((resolve) => {
-							timer = setTimeout(resolve, 5_000);
+							timer = setTimeout(resolve, 12_000);
 							timer.unref();
 						}),
 					]);
@@ -397,15 +428,17 @@ export class Relay {
 				});
 			}
 		} finally {
-			try {
-				this.db.pragma("wal_checkpoint(TRUNCATE)");
-			} catch {
-				// la DB puede estar ya cerrada
-			}
-			try {
-				this.db.close();
-			} catch {
-				// la DB puede estar ya cerrada
+			if (this.db.open) {
+				try {
+					this.db.pragma("wal_checkpoint(TRUNCATE)");
+				} catch (e) {
+					log.error({ err: e instanceof Error ? e.message : String(e) }, "error ejecutando wal_checkpoint al detener");
+				}
+				try {
+					this.db.close();
+				} catch (e) {
+					log.error({ err: e instanceof Error ? e.message : String(e) }, "error cerrando la base de datos al detener");
+				}
 			}
 			log.info("rp-relay detenido");
 		}
