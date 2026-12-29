@@ -11,7 +11,25 @@ function setup() {
 	const db = openDb(":memory:");
 	databases.push(db);
 	migrate(db);
-	return { db, repos: new Repos(db) };
+	const repos = new Repos(db);
+	const now = Date.now();
+	repos.machines.insert({
+		id: "machine-1",
+		name: "Machine 1",
+		hostname: "m1",
+		tokenHash: Buffer.from("token-hash-machine-1"),
+		context: "personal",
+		now,
+	});
+	repos.machines.insert({
+		id: "machine-2",
+		name: "Machine 2",
+		hostname: "m2",
+		tokenHash: Buffer.from("token-hash-machine-2"),
+		context: "personal",
+		now,
+	});
+	return { db, repos };
 }
 
 afterEach(() => {

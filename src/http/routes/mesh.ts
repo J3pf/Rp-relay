@@ -17,10 +17,16 @@ import type { TypeBoxFastifyInstance } from "../server.js";
 
 const MAX_LIMIT = 100;
 const DEFAULT_LIMIT = 50;
-const DEDUP_OVERFETCH_FACTOR = 3;
 
 function clampedLimit(limit: number | undefined): number {
 	return Math.max(1, Math.min(MAX_LIMIT, limit ?? DEFAULT_LIMIT));
+}
+
+function isAgentMachineRevoked(ctx: Ctx, agentId: string): boolean {
+	const agent = ctx.repos.agents.get(agentId);
+	if (!agent) return false;
+	const machine = ctx.repos.machines.get(agent.machine_id);
+	return !machine || machine.revoked_at !== null;
 }
 
 function toCommViews(comms: CommRow[], c: () => Ctx): CommView[] {
@@ -61,15 +67,13 @@ export function registerMesh(app: TypeBoxFastifyInstance, c: () => Ctx, auth: Ht
 				}
 				before = beforeNum;
 			}
+			const ctx = c();
+			if (isAgentMachineRevoked(ctx, a) || isAgentMachineRevoked(ctx, b)) {
+				return { items: [], nextBefore: null };
+			}
 			const limit = clampedLimit(req.query.limit);
 			const beforeCommId = req.query.beforeCommId;
-			const fetchedRows = c().repos.comms.listConversation(
-				a,
-				b,
-				before,
-				(limit + 1) * DEDUP_OVERFETCH_FACTOR,
-				beforeCommId,
-			);
+			const fetchedRows = ctx.repos.comms.listConversation(a, b, before, limit + 1, beforeCommId);
 			const deduped = deduplicateCommRows(fetchedRows);
 			const hasNextPage = deduped.length > limit;
 			const page = deduped.slice(0, limit);
@@ -94,8 +98,12 @@ export function registerMesh(app: TypeBoxFastifyInstance, c: () => Ctx, auth: Ht
 		},
 		async (req) => {
 			const agentId = req.params.agentId;
+			const ctx = c();
+			if (isAgentMachineRevoked(ctx, agentId)) {
+				return { items: [] };
+			}
 			const limit = clampedLimit(req.query.limit);
-			const comms = c().repos.comms.listByAgent(agentId, limit * DEDUP_OVERFETCH_FACTOR);
+			const comms = ctx.repos.comms.listByAgent(agentId, limit);
 			return { items: toCommViews(deduplicateCommRows(comms).slice(0, limit), c) };
 		},
 	);

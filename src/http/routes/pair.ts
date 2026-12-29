@@ -33,7 +33,12 @@ export function registerPair(app: TypeBoxFastifyInstance, c: () => Ctx, auth: Ht
 		"/v1/pair/codes",
 		{
 			schema: {
-				body: Type.Optional(Type.Object({ name: Type.Optional(Type.String()), context: Type.Optional(Type.String()) })),
+				body: Type.Optional(
+					Type.Object({
+						name: Type.Optional(Type.String({ maxLength: 128 })),
+						context: Type.Optional(Type.String({ maxLength: 256 })),
+					}),
+				),
 				response: { 200: PairCodeRes },
 			},
 			config: pairLimit,

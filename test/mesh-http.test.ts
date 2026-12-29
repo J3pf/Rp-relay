@@ -72,7 +72,16 @@ function recordComm(
 }
 
 async function waitForComms(agentId: string, count: number): Promise<void> {
-	await expect.poll(() => t.relay.ctx.repos.comms.listByAgent(agentId, 100).length).toBeGreaterThanOrEqual(count);
+	await expect
+		.poll(
+			() =>
+				(
+					t.relay.db
+						.prepare("SELECT COUNT(*) AS n FROM comms WHERE agent_id=? OR peer_agent_id=?")
+						.get(agentId, agentId) as { n: number }
+				).n,
+		)
+		.toBeGreaterThanOrEqual(count);
 }
 
 async function expectedGroupId(token: string, fromAgentId: string, toAgentId: string): Promise<string | null> {

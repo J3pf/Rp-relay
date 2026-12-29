@@ -15,7 +15,7 @@ import { registerBlobRoutes } from "../blobs/routes.js";
 import { type Config, effectiveTrustProxy } from "../config.js";
 import type { Ctx } from "../context.js";
 import { httpStatus, RelayError } from "../util/errors.js";
-import { isLoopbackAddress } from "../util/loopback.js";
+import { hasProxyHeaders, isLoopbackAddress } from "../util/loopback.js";
 import type { LongPollRegistry } from "../ws/agentGateway.js";
 import { makeHttpAuth } from "./auth.js";
 import { registerAdmin } from "./routes/admin.js";
@@ -82,14 +82,7 @@ export async function buildHttp(o: BuildHttpOptions): Promise<TypeBoxFastifyInst
 		},
 		allowList: (req) => {
 			if (req.url !== "/healthz") return false;
-			const h = req.headers;
-			if (
-				h["x-forwarded-for"] !== undefined ||
-				h.forwarded !== undefined ||
-				h["x-real-ip"] !== undefined ||
-				h["cf-connecting-ip"] !== undefined ||
-				h["true-client-ip"] !== undefined
-			) {
+			if (hasProxyHeaders(req.headers)) {
 				return false;
 			}
 			const clientIp = behindProxy ? req.ip : req.raw.socket?.remoteAddress;

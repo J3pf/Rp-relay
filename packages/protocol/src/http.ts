@@ -6,7 +6,7 @@ import { CommView } from "./mesh.js";
 export const PairDeviceReq = Type.Object({
 	code: Type.String({ minLength: 4, maxLength: 32 }),
 	name: Type.String({ minLength: 1, maxLength: 80 }),
-	fcmToken: Type.Optional(Nullable(Type.String())),
+	fcmToken: Type.Optional(Nullable(Type.String({ maxLength: 4096 }))),
 	/** Clave pública P-256 del dispositivo (PROTOCOLO-V2 §7). Opcional: sin ella sigue en claro. */
 	pubkey: Type.Optional(PubKey),
 });
@@ -33,7 +33,7 @@ export const PairMachineRes = Type.Object({
 export const PairCodeRes = Type.Object({ code: Type.String(), expiresAt: Type.Number() });
 
 export const PushChannelReq = Type.Object({
-	fcmToken: Type.Optional(Nullable(Type.String())),
+	fcmToken: Type.Optional(Nullable(Type.String({ maxLength: 4096 }))),
 	direct: Type.Boolean(),
 	platform: Type.Optional(Type.Union([Type.Literal("android"), Type.Literal("ios")])),
 	apnsToken: Type.Optional(Nullable(Type.Union([Type.Literal(""), Type.String({ pattern: "^[0-9a-f]{64}$" })]))),
@@ -63,7 +63,7 @@ export const MachinePrefs = Type.Object({
 /** `criticalAlways`: las autorizaciones `danger=high` ignoran silencio y horas silenciosas (adición compatible). */
 export const NotifyPrefs = Type.Object({
 	categories: Type.Optional(NotifyCategoryMap),
-	machines: Type.Optional(Type.Record(Type.String(), MachinePrefs)),
+	machines: Type.Optional(Type.Record(Type.String(), MachinePrefs, { maxProperties: 256 })),
 	criticalAlways: Type.Optional(Type.Boolean()),
 });
 export type NotifyPrefs = Static<typeof NotifyPrefs>;

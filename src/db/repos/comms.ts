@@ -134,30 +134,229 @@ export class CommsRepo {
 					: " AND at < @before";
 		return stmt(
 			this.db,
-			`SELECT * FROM comms
-			 WHERE (
-				(agent_id = @a AND peer_agent_id = @b)
-				OR (agent_id = @b AND peer_agent_id = @a)
-				OR (
-					agent_id IN (@a, @b)
-					AND peer_agent_id IS NULL
-					AND message_id IS NOT NULL
-					AND EXISTS (
-						SELECT 1 FROM comms p
-						WHERE p.message_id = comms.message_id
-						  AND ((p.agent_id = @a AND p.peer_agent_id = @b) OR (p.agent_id = @b AND p.peer_agent_id = @a))
+			`WITH conv_raw AS (
+				SELECT c.*
+				FROM comms c
+				JOIN machines m ON m.id = c.machine_id AND m.revoked_at IS NULL
+				WHERE (
+					(c.agent_id = @a AND c.peer_agent_id = @b)
+					OR (c.agent_id = @b AND c.peer_agent_id = @a)
+					OR (
+						c.agent_id IN (@a, @b)
+						AND c.peer_agent_id IS NULL
+						AND c.message_id IS NOT NULL
+						AND EXISTS (
+							SELECT 1
+							FROM comms p
+							JOIN machines pm ON pm.id = p.machine_id AND pm.revoked_at IS NULL
+							WHERE p.message_id = c.message_id
+							  AND ((p.agent_id = @a AND p.peer_agent_id = @b) OR (p.agent_id = @b AND p.peer_agent_id = @a))
+						)
 					)
 				)
-			 )${beforeClause}
-			 ORDER BY at DESC, comm_id DESC LIMIT @limit`,
+				AND NOT EXISTS (
+					SELECT 1 FROM agents ea
+					JOIN machines em ON em.id = ea.machine_id
+					WHERE ea.id IN (@a, @b) AND em.revoked_at IS NOT NULL
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM agents ag
+					JOIN machines am ON am.id = ag.machine_id
+					WHERE ag.id = c.agent_id AND am.revoked_at IS NOT NULL
+				)
+				AND (
+					c.peer_agent_id IS NULL
+					OR NOT EXISTS (
+						SELECT 1 FROM agents pag
+						JOIN machines pam ON pam.id = pag.machine_id
+						WHERE pag.id = c.peer_agent_id AND pam.revoked_at IS NOT NULL
+					)
+				)
+			),
+			ranked AS (
+				SELECT
+					r.*,
+					ROW_NUMBER() OVER (
+						PARTITION BY CASE WHEN r.message_id IS NOT NULL THEN 'm:' || r.message_id ELSE 'r:' || r.agent_id || char(0) || r.comm_id END
+						ORDER BY CASE WHEN r.direction = 'out' THEN 0 ELSE 1 END ASC, r.at ASC, r.comm_id ASC, r.agent_id ASC
+					) AS rn,
+					MIN(r.at) OVER (
+						PARTITION BY CASE WHEN r.message_id IS NOT NULL THEN 'm:' || r.message_id ELSE 'r:' || r.agent_id || char(0) || r.comm_id END
+					) AS min_at
+				FROM conv_raw r
+			),
+			deduped AS (
+				SELECT
+					r.agent_id,
+					r.comm_id,
+					r.machine_id,
+					r.direction,
+					r.channel,
+					r.action,
+					r.peer_session_id,
+					r.peer_name,
+					r.peer_cwd,
+					r.peer_ref,
+					COALESCE(
+						r.peer_agent_id,
+						CASE WHEN r.message_id IS NOT NULL THEN (
+							SELECT other.agent_id
+							FROM conv_raw other
+							WHERE other.message_id = r.message_id
+							  AND other.direction != r.direction
+							  AND other.agent_id != r.agent_id
+							ORDER BY other.at ASC, other.comm_id ASC
+							LIMIT 1
+						) END
+					) AS peer_agent_id,
+					r.message_id,
+					COALESCE(
+						r.reply_to,
+						CASE WHEN r.message_id IS NOT NULL THEN (
+							SELECT other.reply_to
+							FROM conv_raw other
+							WHERE other.message_id = r.message_id
+							  AND other.reply_to IS NOT NULL
+							ORDER BY CASE WHEN other.direction = 'out' THEN 0 ELSE 1 END ASC, other.at ASC, other.comm_id ASC
+							LIMIT 1
+						) END
+					) AS reply_to,
+					r.expects_reply,
+					COALESCE(
+						r.text,
+						CASE WHEN r.message_id IS NOT NULL THEN (
+							SELECT other.text
+							FROM conv_raw other
+							WHERE other.message_id = r.message_id
+							  AND other.text IS NOT NULL
+							ORDER BY CASE WHEN other.direction = r.direction THEN 0 ELSE 1 END ASC,
+							         CASE WHEN other.direction = 'out' THEN 0 ELSE 1 END ASC,
+							         other.at ASC, other.comm_id ASC
+							LIMIT 1
+						) END
+					) AS text,
+					r.truncated,
+					r.delivered,
+					r.min_at AS at,
+					r.created_at,
+					r.updated_at
+				FROM ranked r
+				WHERE r.rn = 1
+			)
+			SELECT * FROM deduped
+			WHERE 1=1${beforeClause}
+			ORDER BY at DESC, comm_id DESC, agent_id ASC
+			LIMIT @limit`,
 		).all({ a, b, before, beforeCommId, limit }) as CommRow[];
 	}
 
 	listByAgent(agentId: string, limit = 50): CommRow[] {
 		return stmt(
 			this.db,
-			"SELECT * FROM comms WHERE agent_id=? OR peer_agent_id=? ORDER BY at DESC, comm_id DESC LIMIT ?",
-		).all(agentId, agentId, limit) as CommRow[];
+			`WITH agent_raw AS (
+				SELECT c.*
+				FROM comms c
+				JOIN machines m ON m.id = c.machine_id AND m.revoked_at IS NULL
+				WHERE (c.agent_id = @agentId OR c.peer_agent_id = @agentId)
+				  AND NOT EXISTS (
+					SELECT 1 FROM agents ta
+					JOIN machines tm ON tm.id = ta.machine_id
+					WHERE ta.id = @agentId AND tm.revoked_at IS NOT NULL
+				  )
+				  AND NOT EXISTS (
+					SELECT 1 FROM agents ag
+					JOIN machines am ON am.id = ag.machine_id
+					WHERE ag.id = c.agent_id AND am.revoked_at IS NOT NULL
+				  )
+				  AND (
+					c.peer_agent_id IS NULL
+					OR NOT EXISTS (
+						SELECT 1 FROM agents pag
+						JOIN machines pam ON pam.id = pag.machine_id
+						WHERE pag.id = c.peer_agent_id AND pam.revoked_at IS NOT NULL
+					)
+				  )
+				  AND (
+					c.peer_agent_id IS NOT NULL
+					OR c.message_id IS NULL
+					OR NOT EXISTS (
+						SELECT 1 FROM comms p
+						JOIN machines pm ON pm.id = p.machine_id
+						WHERE p.message_id = c.message_id AND pm.revoked_at IS NOT NULL
+					)
+				  )
+			),
+			ranked AS (
+				SELECT
+					r.*,
+					ROW_NUMBER() OVER (
+						PARTITION BY CASE WHEN r.message_id IS NOT NULL THEN 'm:' || r.message_id ELSE 'r:' || r.agent_id || char(0) || r.comm_id END
+						ORDER BY CASE WHEN r.direction = 'out' THEN 0 ELSE 1 END ASC, r.at ASC, r.comm_id ASC, r.agent_id ASC
+					) AS rn,
+					MIN(r.at) OVER (
+						PARTITION BY CASE WHEN r.message_id IS NOT NULL THEN 'm:' || r.message_id ELSE 'r:' || r.agent_id || char(0) || r.comm_id END
+					) AS min_at
+				FROM agent_raw r
+			)
+			SELECT
+				r.agent_id,
+				r.comm_id,
+				r.machine_id,
+				r.direction,
+				r.channel,
+				r.action,
+				r.peer_session_id,
+				r.peer_name,
+				r.peer_cwd,
+				r.peer_ref,
+				COALESCE(
+					r.peer_agent_id,
+					CASE WHEN r.message_id IS NOT NULL THEN (
+						SELECT other.agent_id
+						FROM agent_raw other
+						WHERE other.message_id = r.message_id
+						  AND other.direction != r.direction
+						  AND other.agent_id != r.agent_id
+						ORDER BY other.at ASC, other.comm_id ASC
+						LIMIT 1
+					) END
+				) AS peer_agent_id,
+				r.message_id,
+				COALESCE(
+					r.reply_to,
+					CASE WHEN r.message_id IS NOT NULL THEN (
+						SELECT other.reply_to
+						FROM agent_raw other
+						WHERE other.message_id = r.message_id
+						  AND other.reply_to IS NOT NULL
+						ORDER BY CASE WHEN other.direction = 'out' THEN 0 ELSE 1 END ASC, other.at ASC, other.comm_id ASC
+						LIMIT 1
+					) END
+				) AS reply_to,
+				r.expects_reply,
+				COALESCE(
+					r.text,
+					CASE WHEN r.message_id IS NOT NULL THEN (
+						SELECT other.text
+						FROM agent_raw other
+						WHERE other.message_id = r.message_id
+						  AND other.text IS NOT NULL
+						ORDER BY CASE WHEN other.direction = r.direction THEN 0 ELSE 1 END ASC,
+						         CASE WHEN other.direction = 'out' THEN 0 ELSE 1 END ASC,
+						         other.at ASC, other.comm_id ASC
+						LIMIT 1
+					) END
+				) AS text,
+				r.truncated,
+				r.delivered,
+				r.min_at AS at,
+				r.created_at,
+				r.updated_at
+			FROM ranked r
+			WHERE r.rn = 1
+			ORDER BY r.min_at DESC, r.comm_id DESC, r.agent_id ASC
+			LIMIT @limit`,
+		).all({ agentId, limit }) as CommRow[];
 	}
 
 	listUnresolved(sinceMs = 0, limit = 500): CommRow[] {

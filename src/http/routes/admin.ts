@@ -5,7 +5,7 @@ import { bearer, safeEqual } from "../../auth/tokens.js";
 import { adminTokenPath } from "../../config.js";
 import type { Ctx } from "../../context.js";
 import { RelayError } from "../../util/errors.js";
-import { isLoopbackAddress } from "../../util/loopback.js";
+import { hasProxyHeaders, isLoopbackAddress } from "../../util/loopback.js";
 import { MINUTE } from "../../util/time.js";
 import type { TypeBoxFastifyInstance } from "../server.js";
 
@@ -27,14 +27,7 @@ export function registerAdmin(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 	};
 	const failedAttempts = new Map<string, { count: number; resetAt: number }>();
 	const guard = async (req: FastifyRequest) => {
-		if (
-			req.headers["x-forwarded-for"] ||
-			req.headers.forwarded ||
-			req.headers["x-real-ip"] ||
-			req.headers["cf-connecting-ip"] ||
-			req.headers["true-client-ip"]
-		)
-			throw new RelayError("unauthorized", "no disponible a través de proxy");
+		if (hasProxyHeaders(req.headers)) throw new RelayError("unauthorized", "no disponible a través de proxy");
 		const remote = req.raw?.socket?.remoteAddress;
 		if (!isLoopbackAddress(remote))
 			throw new RelayError("unauthorized", "acceso administrativo restringido a loopback");

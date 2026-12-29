@@ -54,11 +54,27 @@ const STRIP_RES_HEADERS = new Set([
 
 const ALLOWED_MUTATING_FETCH_SITES = new Set(["same-origin", "none"]);
 
+function headerText(value: string | string[] | undefined): string {
+	if (typeof value === "string") return value.trim();
+	if (Array.isArray(value)) return value.join(", ").trim();
+	return "";
+}
+
+function isServiceWorkerRequest(req: FastifyRequest): boolean {
+	if (headerText(req.headers["service-worker"]).length > 0) return true;
+	return headerText(req.headers["sec-fetch-dest"]).toLowerCase() === "serviceworker";
+}
+
 function isSameOriginHeader(originHeader: string, req: FastifyRequest): boolean {
 	try {
 		const parsed = new URL(originHeader);
-		const host = req.headers.host;
-		return Boolean(host) && parsed.host.toLowerCase() === host!.toLowerCase();
+		const host = headerText(req.headers.host);
+		const expectedProtocol = `${req.protocol.toLowerCase()}:`;
+		return (
+			Boolean(host) &&
+			parsed.protocol.toLowerCase() === expectedProtocol &&
+			parsed.host.toLowerCase() === host.toLowerCase()
+		);
 	} catch {
 		return false;
 	}
@@ -71,7 +87,7 @@ function extractTargetPath(rawUrl: string, token: string): string | null {
 	if (!rest) return "/";
 	if (rest.startsWith("?")) return `/${rest}`;
 	if (!rest.startsWith("/")) return null;
-	if (rest.startsWith("//")) return null;
+	if (rest.startsWith("//") || rest.startsWith("/\\")) return null;
 	return rest;
 }
 
@@ -120,15 +136,32 @@ function buildPreviewSessionCookie(token: string, req: FastifyRequest): string {
 	return `${PREVIEW_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900${isHttps ? "; Secure" : ""}`;
 }
 
-async function readRawRequestBody(req: FastifyRequest): Promise<{ ok: true; body?: Buffer } | { ok: false }> {
+type ReadRawBodyResult = { ok: true; body?: Buffer } | { ok: false; reason: "too_large" | "aborted" };
+
+async function readRawRequestBody(req: FastifyRequest): Promise<ReadRawBodyResult> {
 	if (req.raw.readableEnded) return { ok: true };
+	if (req.raw.aborted || req.raw.destroyed) return { ok: false, reason: "aborted" };
 	const chunks: Buffer[] = [];
 	let total = 0;
-	for await (const chunk of req.raw) {
-		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-		total += buf.length;
-		if (total > MAX_REQ_BODY_BYTES) return { ok: false };
-		chunks.push(buf);
+	try {
+		for await (const chunk of req.raw) {
+			const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+			total += buf.length;
+			if (total > MAX_REQ_BODY_BYTES) return { ok: false, reason: "too_large" };
+			chunks.push(buf);
+		}
+	} catch (err) {
+		const code = (err as { code?: string } | null)?.code;
+		if (
+			req.raw.aborted ||
+			req.raw.destroyed ||
+			code === "ERR_STREAM_PREMATURE_CLOSE" ||
+			code === "ECONNRESET" ||
+			code === "ABORT_ERR"
+		) {
+			return { ok: false, reason: "aborted" };
+		}
+		throw err;
 	}
 	return chunks.length > 0 ? { ok: true, body: Buffer.concat(chunks, total) } : { ok: true };
 }
@@ -141,6 +174,15 @@ async function proxyPreviewRequest(
 	targetPath: string,
 	opts: { setCookie: boolean; rewriteLocations: boolean; bodyOverride?: unknown },
 ) {
+	if (isServiceWorkerRequest(req)) {
+		return reply
+			.code(403)
+			.header("X-Robots-Tag", "noindex, nofollow")
+			.header("Cache-Control", "no-store")
+			.header("Cross-Origin-Resource-Policy", "same-origin")
+			.type("text/plain; charset=utf-8")
+			.send("Service worker requests are not allowed in preview");
+	}
 	const method = req.method.toUpperCase();
 	if (!ALLOWED_HTTP_METHODS.has(method)) {
 		return reply.code(405).type("text/plain; charset=utf-8").send("Method Not Allowed");
@@ -154,7 +196,12 @@ async function proxyPreviewRequest(
 			.type("text/plain; charset=utf-8")
 			.send(check.message);
 	}
-	if (!targetPath.startsWith("/") || targetPath.startsWith("//") || targetPath.length > 4096) {
+	if (
+		!targetPath.startsWith("/") ||
+		targetPath.startsWith("//") ||
+		targetPath.startsWith("/\\") ||
+		targetPath.length > 4096
+	) {
 		return reply.code(400).type("text/plain; charset=utf-8").send("Invalid preview path");
 	}
 
@@ -186,6 +233,11 @@ async function proxyPreviewRequest(
 		reply.raw.off("close", onClose);
 	}
 
+	if (ac.signal.aborted || reply.raw.destroyed) {
+		reply.hijack();
+		return;
+	}
+
 	reply
 		.header("X-Robots-Tag", "noindex, nofollow")
 		.header("Cache-Control", "no-store")
@@ -209,11 +261,18 @@ async function proxyPreviewRequest(
 		const key = rawKey.toLowerCase();
 		if (STRIP_RES_HEADERS.has(key) || key.startsWith("access-control-allow-")) continue;
 		if (key === "location") {
-			if (rawVal.startsWith("//")) continue;
-			if (opts.rewriteLocations && rawVal.startsWith("/")) {
-				reply.header("location", `/preview/${token}${rawVal}`);
+			const loc = rawVal.trim();
+			if (!loc || loc.startsWith("//") || loc.startsWith("/\\") || loc.startsWith("\\")) continue;
+			if (opts.rewriteLocations) {
+				if (loc.startsWith("/")) {
+					reply.header("location", `/preview/${token}${loc}`);
+					continue;
+				}
+			} else if (!loc.startsWith("/")) {
 				continue;
 			}
+			reply.header("location", loc);
+			continue;
 		}
 		reply.header(key, rawVal);
 	}
@@ -248,15 +307,27 @@ export async function tryHandlePreviewFallback(
 	const token = extractPreviewCookie(req.headers.cookie);
 	if (!token) return false;
 
+	if (isServiceWorkerRequest(req)) {
+		await reply
+			.code(403)
+			.header("X-Robots-Tag", "noindex, nofollow")
+			.header("Cache-Control", "no-store")
+			.header("Cross-Origin-Resource-Policy", "same-origin")
+			.type("text/plain; charset=utf-8")
+			.send("Service worker requests are not allowed in preview");
+		return true;
+	}
+
 	const method = req.method.toUpperCase();
 	let bodyOverride: Buffer | undefined;
 	if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
-		const rawFetchSite = req.headers["sec-fetch-site"];
-		const fetchSite = typeof rawFetchSite === "string" ? rawFetchSite.trim().toLowerCase() : "";
-		const originHeader = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
-		const blockedByFetchSite = fetchSite !== "" && !ALLOWED_MUTATING_FETCH_SITES.has(fetchSite);
-		const blockedByOrigin = fetchSite === "" && originHeader !== "" && !isSameOriginHeader(originHeader, req);
-		if (blockedByFetchSite || blockedByOrigin) {
+		const fetchSite = headerText(req.headers["sec-fetch-site"]).toLowerCase();
+		const originHeader = headerText(req.headers.origin);
+		const allowed =
+			fetchSite !== ""
+				? ALLOWED_MUTATING_FETCH_SITES.has(fetchSite)
+				: originHeader !== "" && isSameOriginHeader(originHeader, req);
+		if (!allowed) {
 			await reply
 				.code(403)
 				.header("X-Robots-Tag", "noindex, nofollow")
@@ -281,6 +352,10 @@ export async function tryHandlePreviewFallback(
 		if (req.body === undefined) {
 			const rawRead = await readRawRequestBody(req);
 			if (!rawRead.ok) {
+				if (rawRead.reason === "aborted" || reply.raw.destroyed) {
+					reply.hijack();
+					return true;
+				}
 				await reply
 					.code(413)
 					.header("X-Robots-Tag", "noindex, nofollow")

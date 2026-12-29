@@ -6,6 +6,7 @@ import { RelayError } from "../util/errors.js";
 import { AGENT_MEDIA_MIMES, BLOB_ID_RE, sanitizeMime } from "./store.js";
 
 const AGENT_MEDIA_PREFIX = "agent_media:";
+const MACHINE_UPLOAD_PREFIX = "machine:";
 
 function headerString(v: string | string[] | undefined): string {
 	if (typeof v === "string") return v.trim();
@@ -77,7 +78,14 @@ export function registerBlobRoutes(app: TypeBoxFastifyInstance, c: () => Ctx, au
 			if (!row || row.expires_at <= Date.now()) throw new RelayError("not_found", "adjunto no encontrado o caducado");
 			if (req.device) {
 				const isOwn = row.uploaded_by === req.device.id;
-				const isGranted = repos.blobs.grantedToDevice(row.id, req.device.id);
+				let isGranted = repos.blobs.grantedToDevice(row.id, req.device.id);
+				if (isGranted && row.uploaded_by?.startsWith(MACHINE_UPLOAD_PREFIX)) {
+					const machineId = row.uploaded_by.slice(MACHINE_UPLOAD_PREFIX.length);
+					const machine = machineId ? repos.machines.get(machineId) : undefined;
+					if (!machine || machine.revoked_at !== null) {
+						isGranted = false;
+					}
+				}
 				let isAllowedAgentMedia = false;
 				if (!isOwn && !isGranted && row.uploaded_by?.startsWith(AGENT_MEDIA_PREFIX)) {
 					const agentId = row.uploaded_by.slice(AGENT_MEDIA_PREFIX.length);

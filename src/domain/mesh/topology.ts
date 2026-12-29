@@ -52,10 +52,14 @@ export function commEndpoints(comm: CommRow): { from: string | null; to: string 
 		: { from: comm.peer_agent_id, to: comm.agent_id };
 }
 
+function compareAscii(a: string, b: string): number {
+	return a < b ? -1 : a > b ? 1 : 0;
+}
+
 function compareRows(a: CommRow, b: CommRow): number {
 	if (a.direction !== b.direction) return a.direction === "out" ? -1 : 1;
 	if (a.at !== b.at) return a.at - b.at;
-	return a.comm_id.localeCompare(b.comm_id);
+	return compareAscii(a.comm_id, b.comm_id) || compareAscii(a.agent_id, b.agent_id);
 }
 
 function deduplicateCommRowsUnsorted(comms: CommRow[]): CommRow[] {
@@ -94,7 +98,7 @@ function deduplicateCommRowsUnsorted(comms: CommRow[]): CommRow[] {
 
 export function deduplicateCommRows(comms: CommRow[]): CommRow[] {
 	return deduplicateCommRowsUnsorted(comms).sort(
-		(a, b) => b.at - a.at || b.comm_id.localeCompare(a.comm_id) || a.agent_id.localeCompare(b.agent_id),
+		(a, b) => b.at - a.at || compareAscii(b.comm_id, a.comm_id) || compareAscii(a.agent_id, b.agent_id),
 	);
 }
 

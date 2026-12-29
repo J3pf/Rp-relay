@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 
 const LOOPBACK_IPV4_RE = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/;
+const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"] as const;
 
 export function normalizeIp(ip: string): string {
 	const trimmed = ip.trim();
@@ -26,4 +27,12 @@ export function isLoopbackHost(host: string | null | undefined): boolean {
 	if (trimmed === "localhost") return true;
 	const unbracketed = trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
 	return isLoopbackAddress(unbracketed);
+}
+
+/** Returns true if any standard reverse-proxy client-IP header is present. */
+export function hasProxyHeaders(headers: Record<string, string | string[] | undefined>): boolean {
+	for (const name of PROXY_HEADERS) {
+		if (headers[name] !== undefined) return true;
+	}
+	return false;
 }

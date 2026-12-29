@@ -12,6 +12,7 @@ const SEEN_PRUNE_INTERVAL_MS = 60_000;
 const MAX_SEEN_MESSAGES = 20_000;
 const MAX_CACHE_ENTRIES = 64;
 const MAX_MATERIALIZED_AGENTS = 2_000;
+const MAX_NODE_META = 2_000;
 const MAX_SUBAGENTS_PER_AGENT = 200;
 
 type CachedSnapshot = { snapshot: MeshSnapshot; generatedAt: number };
@@ -239,7 +240,7 @@ export class MeshService {
 				latestSubagentsByAgent,
 			});
 			for (const node of snapshot.nodes) {
-				this.nodeMeta.set(node.agentId, { name: node.name, groupId: node.groupId });
+				this.setNodeMeta(node.agentId, { name: node.name, groupId: node.groupId });
 			}
 			if (machineId === null) {
 				const activeAgentIds = new Set(agents.map((a) => a.id));
@@ -307,8 +308,8 @@ export class MeshService {
 		);
 		if (subscribers.length === 0) return;
 
-		const senderMeta = this.nodeMeta.get(senderId);
-		const receiverMeta = this.nodeMeta.get(receiverId);
+		const senderMeta = this.getNodeMeta(senderId);
+		const receiverMeta = this.getNodeMeta(receiverId);
 		const existingGroupId = senderMeta?.groupId ?? receiverMeta?.groupId ?? null;
 		const derivedGroupId =
 			existingGroupId ??
@@ -340,6 +341,26 @@ export class MeshService {
 		this.cache.clear();
 		this.agentEvents.clear();
 		this.nodeMeta.clear();
+		this.seenCommIds.clear();
+		this.seenMessageIds.clear();
+	}
+
+	private setNodeMeta(agentId: string, meta: CachedNodeMeta): void {
+		this.nodeMeta.delete(agentId);
+		this.nodeMeta.set(agentId, meta);
+		while (this.nodeMeta.size > MAX_NODE_META) {
+			const oldest = this.nodeMeta.keys().next().value;
+			if (oldest === undefined) break;
+			this.nodeMeta.delete(oldest);
+		}
+	}
+
+	private getNodeMeta(agentId: string): CachedNodeMeta | undefined {
+		const meta = this.nodeMeta.get(agentId);
+		if (!meta) return undefined;
+		this.nodeMeta.delete(agentId);
+		this.nodeMeta.set(agentId, meta);
+		return meta;
 	}
 
 	private watchSubscriberChanges(): void {

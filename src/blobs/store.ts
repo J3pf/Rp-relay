@@ -58,6 +58,8 @@ export function sanitizeName(name: string | undefined): string {
 export class BlobStore {
 	private resolvedDir: string;
 	private inFlightBytes = 0;
+	private committedBytes = 0;
+	private gcInFlight: Promise<number> | null = null;
 	constructor(
 		private dir: string,
 		private repos: Repos,
@@ -92,6 +94,7 @@ export class BlobStore {
 		const max = this.limits.blobMaxBytes;
 		const totalMax = this.limits.blobTotalMaxBytes ?? 1_073_741_824;
 		let activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+		let committedBase = this.committedBytes;
 		let earlyError: unknown;
 		let hasEarlyError = false;
 		const onEarlyError = (err: unknown) => {
@@ -102,9 +105,10 @@ export class BlobStore {
 		};
 		stream.on("error", onEarlyError);
 		try {
-			if (activeBytes + this.inFlightBytes + max > totalMax) {
+			if (activeBytes + (this.committedBytes - committedBase) + this.inFlightBytes + max > totalMax) {
 				await this.gc();
 				activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+				committedBase = this.committedBytes;
 			}
 			const prePipelineError = hasEarlyError ? earlyError : stream.errored;
 			if (prePipelineError !== null && prePipelineError !== undefined) {
@@ -120,9 +124,13 @@ export class BlobStore {
 			if (stream.destroyed) {
 				throw Object.assign(new Error("Premature close"), { code: "ERR_STREAM_PREMATURE_CLOSE" });
 			}
-			if (activeBytes + this.inFlightBytes > totalMax) {
-				stream.destroy();
-				throw new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`);
+			if (activeBytes + (this.committedBytes - committedBase) + this.inFlightBytes > totalMax) {
+				activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+				committedBase = this.committedBytes;
+				if (activeBytes + this.inFlightBytes > totalMax) {
+					stream.destroy();
+					throw new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`);
+				}
 			}
 		} finally {
 			if (stream.errored && !hasEarlyError) {
@@ -148,9 +156,16 @@ export class BlobStore {
 					}
 				}
 			}
-			if (size > max) stream.destroy(new RelayError("too_large", `el archivo supera ${max} bytes`));
-			else if (activeBytes + this.inFlightBytes > totalMax)
-				stream.destroy(new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`));
+			if (size > max) {
+				stream.destroy(new RelayError("too_large", `el archivo supera ${max} bytes`));
+			} else if (activeBytes + (this.committedBytes - committedBase) + this.inFlightBytes > totalMax) {
+				// Re-check live persisted bytes in case concurrent GC freed space while streaming.
+				activeBytes = this.repos.blobs.totalActiveBytes(Date.now());
+				committedBase = this.committedBytes;
+				if (activeBytes + this.inFlightBytes > totalMax) {
+					stream.destroy(new RelayError("too_large", `la cuota total de adjuntos supera ${totalMax} bytes`));
+				}
+			}
 		};
 		stream.on("data", onData);
 		try {
@@ -202,6 +217,7 @@ export class BlobStore {
 			};
 			try {
 				this.repos.blobs.insert(row);
+				this.committedBytes += row.size;
 			} catch (e) {
 				await rm(this.path(id), { force: true });
 				throw e;
@@ -221,7 +237,16 @@ export class BlobStore {
 	}
 
 	/** Borra blobs caducados (archivo + fila) y archivos huérfanos o `.part` viejos. */
-	async gc(now = Date.now(), statFn: (path: string) => Promise<{ mtimeMs: number }> = stat): Promise<number> {
+	gc(now = Date.now(), statFn: (path: string) => Promise<{ mtimeMs: number }> = stat): Promise<number> {
+		if (this.gcInFlight) return this.gcInFlight;
+		const run = this.runGc(now, statFn).finally(() => {
+			if (this.gcInFlight === run) this.gcInFlight = null;
+		});
+		this.gcInFlight = run;
+		return run;
+	}
+
+	private async runGc(now: number, statFn: (path: string) => Promise<{ mtimeMs: number }>): Promise<number> {
 		let n = 0;
 		for (const b of this.repos.blobs.expired(now)) {
 			await rm(this.path(b.id), { force: true });

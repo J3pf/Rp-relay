@@ -311,7 +311,11 @@ describe("remote localhost dev-server preview tunnel", () => {
 		// 3b. Same-origin form-encoded POST through cookie fallback preserves body
 		const formPromise = fetch(`${t.http}/api/form`, {
 			method: "POST",
-			headers: { cookie: `__rp_preview=${token}`, "content-type": "application/x-www-form-urlencoded" },
+			headers: {
+				cookie: `__rp_preview=${token}`,
+				origin: t.http,
+				"content-type": "application/x-www-form-urlencoded",
+			},
 			body: "foo=bar&baz=1",
 		});
 		const formReq = await host.next("host.tunnel.http.req");
