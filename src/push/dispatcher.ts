@@ -40,6 +40,10 @@ const TTL_OTHER = 10 * MINUTE;
 const MAX_BODY_BYTES = 3000;
 const APNS_MAX_BODY_BYTES = 2900;
 const DEFAULT_PUSH_RETRY_DELAY_MS = 250;
+const DEFAULT_MAX_CONCURRENCY = 32;
+const DEFAULT_MAX_PENDING = 256;
+const DEFAULT_CIRCUIT_BREAKER_THRESHOLD = 5;
+const DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS = 15_000;
 const MAX_TRACKED_PROMPTS = 10_000;
 const PUSH_ID_PLACEHOLDER = "0".repeat(26);
 const FIT_BODY_CLIP_PRIORITY = [
@@ -74,13 +78,75 @@ const RETRYABLE_FCM_CODES = new Set([
 	"app/network-error",
 	"app/network-timeout",
 ]);
+const FCM_TIMEOUT_CODES = new Set(["messaging/timeout", "app/network-timeout", "ETIMEDOUT"]);
+const APNS_TIMEOUT_CODES = new Set(["apns/timeout", "ETIMEDOUT"]);
 
 export interface PushDispatcherOptions {
 	retryDelayMs?: number;
+	maxConcurrency?: number;
+	maxPending?: number;
+	circuitBreakerThreshold?: number;
+	circuitBreakerCooldownMs?: number;
+	now?: () => number;
+}
+
+interface PendingDelivery {
+	kind: PushKindName;
+	resolve: (acquired: boolean) => void;
+}
+
+interface PromptPushData {
+	contentIsSealed: boolean;
+	sealedByDevice: Map<string, unknown>;
+}
+
+class TimeoutCircuitBreaker {
+	private consecutiveTimeouts = 0;
+	private openUntil = 0;
+
+	constructor(
+		private readonly threshold: number,
+		private readonly cooldownMs: number,
+		private readonly now: () => number,
+	) {}
+
+	isOpen(): boolean {
+		if (this.threshold <= 0 || this.cooldownMs <= 0) return false;
+		if (this.openUntil === 0) return false;
+		if (this.now() >= this.openUntil) {
+			this.openUntil = 0;
+			this.consecutiveTimeouts = 0;
+			return false;
+		}
+		return true;
+	}
+
+	recordSuccess(): void {
+		this.consecutiveTimeouts = 0;
+		this.openUntil = 0;
+	}
+
+	recordError(isTimeout: boolean): void {
+		if (!isTimeout) {
+			this.consecutiveTimeouts = 0;
+			return;
+		}
+		if (this.threshold <= 0 || this.cooldownMs <= 0) return;
+		this.consecutiveTimeouts += 1;
+		if (this.consecutiveTimeouts >= this.threshold) {
+			this.openUntil = this.now() + this.cooldownMs;
+		}
+	}
+
+	reset(): void {
+		this.consecutiveTimeouts = 0;
+		this.openUntil = 0;
+	}
 }
 
 function isRetryableApnsError(err: { code?: string; status?: number }): boolean {
 	const code = err.code ?? "";
+	if (code === "apns/closed") return false;
 	if (
 		code === "apns/timeout" ||
 		code === "apns/stream-closed" ||
@@ -103,27 +169,53 @@ function isRetryableFcmError(err: { code?: string; status?: number }): boolean {
 	return status === 429 || status >= 500;
 }
 
+function isFcmTimeoutError(err: { code?: string }): boolean {
+	return FCM_TIMEOUT_CODES.has(err.code ?? "");
+}
+
+function isApnsTimeoutError(err: { code?: string }): boolean {
+	return APNS_TIMEOUT_CODES.has(err.code ?? "");
+}
+
 function jitteredDelayMs(baseMs: number): number {
 	if (baseMs <= 0) return 0;
 	return Math.max(1, Math.round(baseMs * (0.5 + Math.random() * 0.5)));
+}
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
+	if (signal?.aborted) return Promise.resolve(false);
+	if (ms <= 0) return Promise.resolve(true);
+	return new Promise<boolean>((resolve) => {
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve(false);
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve(true);
+		}, ms);
+		timer.unref();
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
 }
 
 async function sendWithRetry(
 	send: () => Promise<void>,
 	isRetryable: (err: { code?: string; status?: number }) => boolean,
 	retryDelayMs: number,
+	opts: { signal?: AbortSignal; shouldContinue?: () => boolean } = {},
 ): Promise<void> {
 	try {
 		await send();
 	} catch (firstErr) {
 		if (!isRetryable(firstErr as { code?: string; status?: number })) throw firstErr;
+		if (opts.signal?.aborted || (opts.shouldContinue && !opts.shouldContinue())) throw firstErr;
 		const delay = jitteredDelayMs(retryDelayMs);
 		if (delay > 0) {
-			await new Promise<void>((resolve) => {
-				const t = setTimeout(resolve, delay);
-				t.unref();
-			});
+			const completed = await sleepAbortable(delay, opts.signal);
+			if (!completed) throw firstErr;
 		}
+		if (opts.signal?.aborted || (opts.shouldContinue && !opts.shouldContinue())) throw firstErr;
 		await send();
 	}
 }
@@ -142,7 +234,8 @@ function applyLegacyTrim(out: Record<string, unknown>, maxBytes: number): void {
 	}
 	if (serializedBytes(out) > maxBytes && Array.isArray(out.options))
 		out.options = (out.options as unknown[]).slice(0, 3);
-	if (serializedBytes(out) > maxBytes && typeof out.title === "string") out.title = `${out.title.slice(0, 120)}…`;
+	if (serializedBytes(out) > maxBytes && typeof out.title === "string" && out.title.length > 120)
+		out.title = `${out.title.slice(0, 120)}…`;
 }
 
 function collectStringRefs(value: unknown, set: (next: unknown) => void, refs: StringRef[], inOption = false): void {
@@ -252,7 +345,15 @@ export class PushDispatcher {
 	private fcm: FcmSender | null;
 	private apns: ApnsSender | null;
 	private retryDelayMs: number;
+	private maxConcurrency: number;
+	private maxPending: number;
 	private closed = false;
+	private abortController = new AbortController();
+	private inFlight = new Set<Promise<unknown>>();
+	private activeDeliveries = 0;
+	private pendingDeliveries: PendingDelivery[] = [];
+	private fcmBreaker: TimeoutCircuitBreaker;
+	private apnsBreaker: TimeoutCircuitBreaker;
 	private deliveredPromptDevices = new Map<string, Set<string>>();
 
 	constructor(
@@ -265,10 +366,18 @@ export class PushDispatcher {
 		this.fcm = fcm;
 		this.apns = apns;
 		this.retryDelayMs = opts.retryDelayMs ?? DEFAULT_PUSH_RETRY_DELAY_MS;
+		this.maxConcurrency = Math.max(1, opts.maxConcurrency ?? DEFAULT_MAX_CONCURRENCY);
+		this.maxPending = Math.max(0, opts.maxPending ?? DEFAULT_MAX_PENDING);
+		const threshold = opts.circuitBreakerThreshold ?? DEFAULT_CIRCUIT_BREAKER_THRESHOLD;
+		const cooldownMs = opts.circuitBreakerCooldownMs ?? DEFAULT_CIRCUIT_BREAKER_COOLDOWN_MS;
+		const now = opts.now ?? Date.now;
+		this.fcmBreaker = new TimeoutCircuitBreaker(threshold, cooldownMs, now);
+		this.apnsBreaker = new TimeoutCircuitBreaker(threshold, cooldownMs, now);
 	}
 
 	setFcm(sender: FcmSender | null): void {
 		this.fcm = sender;
+		this.fcmBreaker.reset();
 	}
 	get fcmEnabled(): boolean {
 		return this.fcm !== null;
@@ -278,8 +387,97 @@ export class PushDispatcher {
 	}
 	close(): void {
 		this.closed = true;
+		if (!this.abortController.signal.aborted) {
+			this.abortController.abort();
+		}
+		this.clearPendingQueue();
 		this.deliveredPromptDevices.clear();
+		this.fcmBreaker.reset();
+		this.apnsBreaker.reset();
 		this.apns?.close?.();
+	}
+
+	async drain(timeoutMs = 5_000): Promise<void> {
+		if (this.inFlight.size === 0) return;
+		let timedOut = false;
+		let timer: NodeJS.Timeout | undefined;
+		const timeoutPromise = new Promise<void>((resolve) => {
+			timer = setTimeout(
+				() => {
+					timedOut = true;
+					resolve();
+				},
+				Math.max(0, timeoutMs),
+			);
+			timer.unref();
+		});
+		try {
+			while (this.inFlight.size > 0 && !timedOut) {
+				const snapshot = [...this.inFlight];
+				await Promise.race([Promise.allSettled(snapshot), timeoutPromise]);
+			}
+		} finally {
+			if (timer) clearTimeout(timer);
+		}
+	}
+
+	private clearPendingQueue(): void {
+		while (this.pendingDeliveries.length > 0) {
+			const next = this.pendingDeliveries.shift()!;
+			next.resolve(false);
+		}
+	}
+
+	private acquireDeliverySlot(kind: PushKindName): Promise<boolean> {
+		if (this.closed) return Promise.resolve(false);
+		if (this.activeDeliveries < this.maxConcurrency) {
+			this.activeDeliveries += 1;
+			return Promise.resolve(true);
+		}
+		if (this.maxPending <= 0) {
+			this.log.warn({ kind, maxConcurrency: this.maxConcurrency }, "cola de push llena: envío descartado");
+			return Promise.resolve(false);
+		}
+		if (this.pendingDeliveries.length >= this.maxPending) {
+			const nonPromptIdx = this.pendingDeliveries.findIndex((item) => item.kind !== "prompt");
+			if (nonPromptIdx !== -1) {
+				const [dropped] = this.pendingDeliveries.splice(nonPromptIdx, 1);
+				dropped!.resolve(false);
+				this.log.warn(
+					{ droppedKind: dropped!.kind, incomingKind: kind, maxPending: this.maxPending },
+					"cola de push llena: descartada notificación no-prompt más antigua",
+				);
+			} else if (kind !== "prompt") {
+				this.log.warn(
+					{ droppedKind: kind, maxPending: this.maxPending },
+					"cola de push llena con prompts: descartada notificación no-prompt",
+				);
+				return Promise.resolve(false);
+			} else {
+				const dropped = this.pendingDeliveries.shift()!;
+				dropped.resolve(false);
+				this.log.warn(
+					{ droppedKind: dropped.kind, incomingKind: kind, maxPending: this.maxPending },
+					"cola de push llena: descartado prompt pendiente más antiguo",
+				);
+			}
+		}
+		return new Promise<boolean>((resolve) => {
+			this.pendingDeliveries.push({ kind, resolve });
+		});
+	}
+
+	private releaseDeliverySlot(): void {
+		this.activeDeliveries = Math.max(0, this.activeDeliveries - 1);
+		while (this.activeDeliveries < this.maxConcurrency && this.pendingDeliveries.length > 0) {
+			const next = this.pendingDeliveries.shift()!;
+			if (this.closed) {
+				next.resolve(false);
+				continue;
+			}
+			this.activeDeliveries += 1;
+			next.resolve(true);
+		}
 	}
 
 	private recordPromptDelivery(promptId: string, devices: DeviceRow[]): void {
@@ -351,7 +549,8 @@ export class PushDispatcher {
 		const delivered = this.deliveredPromptDevices.get(promptId);
 		if (delivered) {
 			const targets = excludeDevice ? [...delivered].filter((id) => id !== excludeDevice) : [...delivered];
-			delivered.clear();
+			for (const id of targets) delivered.delete(id);
+			if (delivered.size === 0) this.deliveredPromptDevices.delete(promptId);
 			if (targets.length === 0) return;
 			void this.fanOut("cancel", promptId, { promptId }, null, { only: targets });
 			return;
@@ -415,7 +614,22 @@ export class PushDispatcher {
 
 	// ---- núcleo ----
 	/** Nunca rechaza: un fallo de envío no debe tumbar el flujo de dominio que lo originó. */
-	private async fanOut(
+	private fanOut(
+		kind: PushKindName,
+		ref: string,
+		body: Record<string, unknown>,
+		target: PushTarget | null,
+		opts: { exclude?: string; only?: string[] } = {},
+	): Promise<PushResult[]> {
+		const task = this.fanOutGuarded(kind, ref, body, target, opts);
+		this.inFlight.add(task);
+		void task.finally(() => {
+			this.inFlight.delete(task);
+		});
+		return task;
+	}
+
+	private async fanOutGuarded(
 		kind: PushKindName,
 		ref: string,
 		body: Record<string, unknown>,
@@ -472,10 +686,22 @@ export class PushDispatcher {
 		}
 		if (kind === "prompt") this.recordPromptDelivery(ref, eligible);
 		if (eligible.length === 0) return [];
-		const preFitted = fitBody({ ...body, pushId: PUSH_ID_PLACEHOLDER }, MAX_BODY_BYTES);
+		const agentRedacted = body.redacted === true;
+		const promptData = kind === "prompt" ? this.readPromptPushData(ref) : null;
+		const contentIsSealed =
+			kind === "prompt" &&
+			((promptData?.contentIsSealed ?? false) || carriesSealedText(body as Parameters<typeof carriesSealedText>[0]));
+		// Strip sealed content BEFORE fitting so large Sealed ciphertexts cannot force fitBody() to drop
+		// required metadata (agentLabel, machineName, machineContext) from the opaque fallback template.
+		const templateBase = contentIsSealed
+			? withoutSealedContent({ ...body, pushId: PUSH_ID_PLACEHOLDER })
+			: { ...body, pushId: PUSH_ID_PLACEHOLDER };
+		const preFitted = fitBody(templateBase, MAX_BODY_BYTES);
 		const preFittedApns =
 			this.apns && eligible.some((d) => Boolean(d.apns_token)) ? fitBody(preFitted, APNS_MAX_BODY_BYTES) : null;
-		return Promise.all(eligible.map((d) => this.deliver(d, kind, ref, preFitted, preFittedApns, now)));
+		return Promise.all(
+			eligible.map((d) => this.deliver(d, kind, ref, preFitted, preFittedApns, promptData, agentRedacted, now)),
+		);
 	}
 
 	private async deliver(
@@ -484,149 +710,200 @@ export class PushDispatcher {
 		ref: string,
 		preFitted: Record<string, unknown>,
 		preFittedApns: Record<string, unknown> | null,
+		promptData: PromptPushData | null,
+		agentRedacted: boolean,
 		now: number,
 	): Promise<PushResult> {
-		const { repos, hub } = this.c();
-		const pushId = ulid();
-		// PROTOCOLO-V2 §10: la máquina puede sellar el cuerpo para un dispositivo concreto; si no lo hizo,
-		// el sobre v1 ajustado por motivos de tamaño (`preFitted`) sigue siendo el camino.
-		// La redacción manda: un dispositivo que pidió contenido redactado no recibe el cuerpo sellado completo.
-		const sealed = preFitted.redacted === true || kind !== "prompt" ? null : this.sealedPromptBody(ref, d.id);
-		// Un prompt con contenido sellado y sin cuerpo para ESTE dispositivo no puede caer al cuerpo en claro:
-		// llevaría objetos `sealed` donde el par v1 espera texto. Recibe la forma sin contenido.
-		const opaque = !sealed && kind === "prompt" && this.promptContentIsSealed(ref);
-		const full: Record<string, unknown> = sealed
-			? { pushId, enc: sealed }
-			: opaque
-				? withoutSealedContent({ ...preFitted, pushId })
-				: { ...preFitted, pushId };
 		const res: PushResult = { deviceId: d.id, direct: "off", fcm: "off", apns: "off" };
-		const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;
-
-		if (d.direct_enabled && !this.closed && repos.db.open) {
-			repos.outbox.insert({
-				push_id: pushId,
-				device_id: d.id,
-				kind,
-				ref_id: ref,
-				body: JSON.stringify(full),
-				created_at: now,
-				expires_at: now + ttl,
-			});
-			const conns = hub.appsOfDevice(d.id, "direct").filter((c) => c.ready);
-			let sent = false;
-			for (const c of conns) if (c.send(envelope("push.notify", { pushId, k: kind, body: full }))) sent = true;
-			res.direct = sent ? "sent" : "queued";
+		const acquired = await this.acquireDeliverySlot(kind);
+		if (!acquired) {
+			res.error = this.closed ? "dispatcher closed" : "push queue overflow";
+			return res;
 		}
+		try {
+			if (this.closed) {
+				res.error = "dispatcher closed";
+				return res;
+			}
+			const { repos, hub } = this.c();
+			const pushId = ulid();
+			// PROTOCOLO-V2 §10: la máquina puede sellar el cuerpo para un dispositivo concreto; si no lo hizo,
+			// el sobre v1 (o el fallback opaco sin contenido si el prompt lleva campos sellados) sigue siendo el camino.
+			// La redacción manda: un dispositivo que pidió contenido redactado no recibe el cuerpo sellado completo.
+			const sealed = agentRedacted || kind !== "prompt" ? null : (promptData?.sealedByDevice.get(d.id) ?? null);
+			const full: Record<string, unknown> = sealed ? { pushId, enc: sealed } : { ...preFitted, pushId };
+			const ttl = kind === "prompt" ? TTL_PROMPT : TTL_OTHER;
 
-		if (this.fcm && d.fcm_token) {
-			const fcm = this.fcm;
-			const fcmToken = d.fcm_token;
-			try {
-				const enc = encryptPush(d.push_key, full);
-				const fcmMsg = {
-					token: fcmToken,
-					data: { v: "1", k: kind, n: enc.n, c: enc.c },
-					android: {
-						priority: kind === "prompt" || kind === "test" ? ("high" as const) : ("normal" as const),
-						ttl,
-						collapseKey: ref,
-					},
-				};
-				await sendWithRetry(() => fcm.send(fcmMsg), isRetryableFcmError, this.retryDelayMs);
-				res.fcm = "sent";
-			} catch (e) {
-				res.fcm = "failed";
-				const err = e as { code?: string; status?: number; message?: string };
-				res.error = err.message;
-				if (err.code === FCM_UNREGISTERED) {
-					if (!this.closed && repos.db.open) repos.devices.clearFcm(d.id);
-					this.log.info({ deviceId: d.id }, "token FCM no registrado: eliminado");
-				} else {
-					this.log.warn(
-						{ deviceId: d.id, code: err.code, status: err.status, err: err.message },
-						"fallo al enviar FCM",
-					);
+			if (d.direct_enabled && !this.closed && repos.db.open) {
+				repos.outbox.insert({
+					push_id: pushId,
+					device_id: d.id,
+					kind,
+					ref_id: ref,
+					body: JSON.stringify(full),
+					created_at: now,
+					expires_at: now + ttl,
+				});
+				const conns = hub.appsOfDevice(d.id, "direct").filter((c) => c.ready);
+				let sent = false;
+				for (const c of conns) if (c.send(envelope("push.notify", { pushId, k: kind, body: full }))) sent = true;
+				res.direct = sent ? "sent" : "queued";
+			}
+
+			const shouldContinue = (): boolean => {
+				if (this.closed) return false;
+				const currentRepos = this.c().repos;
+				if (!currentRepos.db.open) return false;
+				if (kind !== "prompt") return true;
+				return currentRepos.prompts.get(ref)?.state === "open";
+			};
+
+			const providerTasks: Promise<void>[] = [];
+			let fcmError: string | undefined;
+			let apnsError: string | undefined;
+
+			if (this.fcm && d.fcm_token) {
+				const fcm = this.fcm;
+				const fcmToken = d.fcm_token;
+				providerTasks.push(
+					(async () => {
+						if (this.fcmBreaker.isOpen()) {
+							res.fcm = "failed";
+							fcmError = "FCM circuit breaker open";
+							this.log.warn({ deviceId: d.id, code: "fcm/circuit-open" }, "envío FCM omitido por circuit breaker");
+							return;
+						}
+						try {
+							const enc = encryptPush(d.push_key, full);
+							const fcmMsg = {
+								token: fcmToken,
+								data: { v: "1", k: kind, n: enc.n, c: enc.c },
+								android: {
+									priority: kind === "prompt" || kind === "test" ? ("high" as const) : ("normal" as const),
+									ttl,
+									collapseKey: ref,
+								},
+							};
+							await sendWithRetry(() => fcm.send(fcmMsg), isRetryableFcmError, this.retryDelayMs, {
+								signal: this.abortController.signal,
+								shouldContinue,
+							});
+							this.fcmBreaker.recordSuccess();
+							res.fcm = "sent";
+						} catch (e) {
+							res.fcm = "failed";
+							const err = e as { code?: string; status?: number; message?: string };
+							fcmError = err.message;
+							if (!this.closed) this.fcmBreaker.recordError(isFcmTimeoutError(err));
+							if (err.code === FCM_UNREGISTERED) {
+								if (!this.closed && repos.db.open) repos.devices.clearFcm(d.id);
+								this.log.info({ deviceId: d.id }, "token FCM no registrado: eliminado");
+							} else {
+								this.log.warn(
+									{ deviceId: d.id, code: err.code, status: err.status, err: err.message },
+									"fallo al enviar FCM",
+								);
+							}
+						}
+					})(),
+				);
+			}
+
+			if (this.apns && d.apns_token) {
+				const apns = this.apns;
+				const apnsToken = d.apns_token;
+				providerTasks.push(
+					(async () => {
+						if (this.apnsBreaker.isOpen()) {
+							res.apns = "failed";
+							apnsError = "APNs circuit breaker open";
+							this.log.warn({ deviceId: d.id, code: "apns/circuit-open" }, "envío APNs omitido por circuit breaker");
+							return;
+						}
+						try {
+							const apnsConfig = this.c().config.apns;
+							const environment = d.apns_env ?? apnsConfig?.env ?? "production";
+							// `wrapApnsPayload` pone el diccionario `aps` fuera del cuerpo: aquí sólo va el sobre, sin mezclar
+							// contenido del prompt con el cifrado. La redacción por opacidad también manda en APNs.
+							const apnsBody = sealed ? { pushId, enc: sealed } : preFittedApns ? { ...preFittedApns, pushId } : full;
+							const apnsMsg = {
+								host: (environment === "sandbox" ? "api.development.push.apple.com" : "api.push.apple.com") as
+									| "api.push.apple.com"
+									| "api.development.push.apple.com",
+								token: apnsToken,
+								payload: wrapApnsPayload(encryptPush(d.push_key, apnsBody), kind),
+								headers: {
+									topic: apnsConfig?.bundleId ?? "",
+									collapseId: fitApnsCollapseId(ref),
+									pushType: "alert",
+									priority: kind === "prompt" || kind === "test" ? (10 as const) : (5 as const),
+								},
+							};
+							await sendWithRetry(() => apns.send(apnsMsg), isRetryableApnsError, this.retryDelayMs, {
+								signal: this.abortController.signal,
+								shouldContinue,
+							});
+							this.apnsBreaker.recordSuccess();
+							res.apns = "sent";
+						} catch (e) {
+							res.apns = "failed";
+							const err = e as { code?: string; status?: number; message?: string };
+							apnsError = err.message;
+							if (!this.closed) this.apnsBreaker.recordError(isApnsTimeoutError(err));
+							if (err.code === APNS_BAD_TOKEN || err.code === BAD_DEVICE_TOKEN || err.status === 410) {
+								if (!this.closed && repos.db.open) repos.devices.clearApns(d.id);
+								this.log.info({ deviceId: d.id, status: err.status }, "token APNs no registrado: eliminado");
+							} else {
+								this.log.warn(
+									{ deviceId: d.id, code: err.code, status: err.status, err: err.message },
+									"fallo al enviar APNs",
+								);
+							}
+						}
+					})(),
+				);
+			}
+
+			if (providerTasks.length > 0) {
+				await Promise.allSettled(providerTasks);
+			}
+			const combinedError = fcmError ?? apnsError;
+			if (combinedError !== undefined) res.error = combinedError;
+			return res;
+		} finally {
+			this.releaseDeliverySlot();
+		}
+	}
+
+	/** Parsea el payload del prompt una sola vez por fan-out para extraer sellado y cuerpos por dispositivo. */
+	private readPromptPushData(promptId: string): PromptPushData {
+		const sealedByDevice = new Map<string, unknown>();
+		const row = this.c().repos.prompts.get(promptId);
+		if (!row) return { contentIsSealed: false, sealedByDevice };
+		try {
+			const payload = JSON.parse(row.payload) as Parameters<typeof carriesSealedText>[0] & {
+				push?: Array<{ deviceId?: unknown; body?: unknown }>;
+			};
+			const contentIsSealed = carriesSealedText(payload);
+			if (Array.isArray(payload.push)) {
+				for (const entry of payload.push) {
+					if (
+						entry &&
+						typeof entry.deviceId === "string" &&
+						entry.body !== undefined &&
+						!sealedByDevice.has(entry.deviceId)
+					) {
+						sealedByDevice.set(entry.deviceId, entry.body);
+					}
 				}
 			}
-		}
-
-		if (this.apns && d.apns_token) {
-			const apns = this.apns;
-			const apnsToken = d.apns_token;
-			try {
-				const apnsConfig = this.c().config.apns;
-				const environment = d.apns_env ?? apnsConfig?.env ?? "production";
-				// `wrapApnsPayload` pone el diccionario `aps` fuera del cuerpo: aquí sólo va el sobre, sin mezclar
-				// contenido del prompt con el cifrado. La redacción por opacidad también manda en APNs.
-				const apnsBody = sealed
-					? { pushId, enc: sealed }
-					: preFittedApns
-						? opaque
-							? withoutSealedContent({ ...preFittedApns, pushId })
-							: { ...preFittedApns, pushId }
-						: full;
-				const apnsMsg = {
-					host: (environment === "sandbox" ? "api.development.push.apple.com" : "api.push.apple.com") as
-						| "api.push.apple.com"
-						| "api.development.push.apple.com",
-					token: apnsToken,
-					payload: wrapApnsPayload(encryptPush(d.push_key, apnsBody), kind),
-					headers: {
-						topic: apnsConfig?.bundleId ?? "",
-						collapseId: fitApnsCollapseId(ref),
-						pushType: "alert",
-						priority: kind === "prompt" || kind === "test" ? (10 as const) : (5 as const),
-					},
-				};
-				await sendWithRetry(() => apns.send(apnsMsg), isRetryableApnsError, this.retryDelayMs);
-				res.apns = "sent";
-			} catch (e) {
-				res.apns = "failed";
-				const err = e as { code?: string; status?: number; message?: string };
-				res.error ??= err.message;
-				if (err.code === APNS_BAD_TOKEN || err.code === BAD_DEVICE_TOKEN || err.status === 410) {
-					if (!this.closed && repos.db.open) repos.devices.clearApns(d.id);
-					this.log.info({ deviceId: d.id, status: err.status }, "token APNs no registrado: eliminado");
-				} else {
-					this.log.warn(
-						{ deviceId: d.id, code: err.code, status: err.status, err: err.message },
-						"fallo al enviar APNs",
-					);
-				}
-			}
-		}
-		return res;
-	}
-
-	/** ¿El contenido del prompt (`title`/`message`/etiquetas) viaja sellado? Entonces ningún envío en claro lo lleva. */
-	private promptContentIsSealed(promptId: string): boolean {
-		const row = this.c().repos.prompts.get(promptId);
-		if (!row) return false;
-		try {
-			const payload = JSON.parse(row.payload) as Parameters<typeof carriesSealedText>[0];
-			return carriesSealedText(payload);
+			return { contentIsSealed, sealedByDevice };
 		} catch {
-			return false;
+			return { contentIsSealed: false, sealedByDevice };
 		}
 	}
 
-	/**
-	 * Cuerpo de push que la máquina ya selló para este dispositivo (PROTOCOLO-V2 §10).
-	 * Si no hay uno, el llamante construye el cuerpo v1 en claro.
-	 */
-	private sealedPromptBody(promptId: string, deviceId: string): unknown | null {
-		const row = this.c().repos.prompts.get(promptId);
-		if (!row) return null;
-		try {
-			const payload = JSON.parse(row.payload) as { push?: Array<{ deviceId: string; body: unknown }> };
-			return payload.push?.find((e) => e.deviceId === deviceId)?.body ?? null;
-		} catch {
-			return null;
-		}
-	}
-
-	/** Al conectarse un canal directo: reenvía lo pendiente (los prompts ya resueltos y los agentes archivados se descartan). */
+	/** Al conectarse un canal directo: reenvía lo pendiente (prompts resueltos, agentes archivados y máquinas revocadas se descartan). */
 	flushDirect(deviceId: string, send: (msg: ReturnType<typeof envelope>) => boolean): number {
 		const { repos } = this.c();
 		const now = Date.now();
@@ -637,13 +914,17 @@ export class PushDispatcher {
 		for (const row of pending) {
 			if (row.kind === "prompt" && row.ref_id) {
 				const p = repos.prompts.get(row.ref_id);
-				if (p?.state !== "open") {
+				const a = p ? repos.agents.get(p.agent_id) : undefined;
+				const m = a ? repos.machines.get(a.machine_id) : undefined;
+				if (p?.state !== "open" || a?.archived_at != null || m?.revoked_at != null) {
 					stalePushIds.push(row.push_id);
 					continue;
 				}
-			} else if (row.ref_id) {
-				// settled / error / terminal_wait: el `ref_id` es el agentId, y un agente archivado ya no notifica.
-				if (repos.agents.get(row.ref_id)?.archived_at != null) {
+			} else if (row.ref_id && row.kind !== "cancel" && row.kind !== "test") {
+				// settled / error / terminal_wait: el `ref_id` es el agentId, y un agente archivado o de máquina revocada ya no notifica.
+				const a = repos.agents.get(row.ref_id);
+				const m = a ? repos.machines.get(a.machine_id) : undefined;
+				if (a?.archived_at != null || m?.revoked_at != null) {
 					stalePushIds.push(row.push_id);
 					continue;
 				}
@@ -652,6 +933,16 @@ export class PushDispatcher {
 			try {
 				parsedBody = JSON.parse(row.body);
 			} catch {
+				stalePushIds.push(row.push_id);
+				continue;
+			}
+			const bodyMachineId =
+				parsedBody &&
+				typeof parsedBody === "object" &&
+				typeof (parsedBody as { machineId?: unknown }).machineId === "string"
+					? (parsedBody as { machineId: string }).machineId
+					: null;
+			if (bodyMachineId && repos.machines.get(bodyMachineId)?.revoked_at != null) {
 				stalePushIds.push(row.push_id);
 				continue;
 			}

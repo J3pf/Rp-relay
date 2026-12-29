@@ -26,6 +26,43 @@ export class FcmError extends Error {
 export const FCM_UNREGISTERED = "messaging/registration-token-not-registered";
 const FCM_TIMEOUT_MS = 10_000;
 
+export async function runFcmSend(fn: () => Promise<unknown>, timeoutMs = FCM_TIMEOUT_MS): Promise<void> {
+	let timer: NodeJS.Timeout | undefined;
+	let settled = false;
+	const sendPromise: Promise<unknown> = Promise.resolve().then(fn);
+	// Prevent unhandled rejection if the underlying SDK call settles after timeout.
+	sendPromise.catch(() => {});
+	const timeoutPromise = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			reject(new FcmError("messaging/timeout", "timeout al enviar FCM"));
+		}, timeoutMs);
+		timer.unref();
+	});
+	try {
+		await Promise.race([sendPromise, timeoutPromise]);
+		settled = true;
+	} catch (e) {
+		settled = true;
+		if (e instanceof FcmError) throw e;
+		const err = e as {
+			code?: string;
+			message?: string;
+			status?: number;
+			statusCode?: number;
+			errorInfo?: { status?: number };
+		};
+		const status = err.status ?? err.statusCode ?? err.errorInfo?.status;
+		throw new FcmError(err.code ?? "messaging/unknown", err.message ?? "error FCM", status);
+	} finally {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+			timer = undefined;
+		}
+	}
+}
+
 /** Envío real con `firebase-admin` (dependencia opcional, FCM HTTP v1). */
 export async function createFirebaseSender(serviceAccountFile: string, log: Logger): Promise<FcmSender> {
 	const sa = JSON.parse(readFileSync(serviceAccountFile, "utf8"));
@@ -45,40 +82,15 @@ export async function createFirebaseSender(serviceAccountFile: string, log: Logg
 	log.info({ project: sa.project_id }, "FCM habilitado");
 	return {
 		async send(msg) {
-			let timer: NodeJS.Timeout | undefined;
-			const sendPromise: Promise<unknown> = Promise.resolve().then(() =>
-				messaging.send({
-					token: msg.token,
-					data: msg.data,
-					android: { priority: msg.android.priority, ttl: msg.android.ttl, collapseKey: msg.android.collapseKey },
-				}),
-			);
-			// Prevent unhandled rejection if the underlying SDK call settles after timeout.
-			sendPromise.catch(() => {});
-			try {
-				await Promise.race([
-					sendPromise,
-					new Promise<never>((_, reject) => {
-						timer = setTimeout(
-							() => reject({ code: "messaging/timeout", message: "timeout al enviar FCM" }),
-							FCM_TIMEOUT_MS,
-						);
-						timer.unref();
+			await runFcmSend(
+				() =>
+					messaging.send({
+						token: msg.token,
+						data: msg.data,
+						android: { priority: msg.android.priority, ttl: msg.android.ttl, collapseKey: msg.android.collapseKey },
 					}),
-				]);
-			} catch (e) {
-				const err = e as {
-					code?: string;
-					message?: string;
-					status?: number;
-					statusCode?: number;
-					errorInfo?: { status?: number };
-				};
-				const status = err.status ?? err.statusCode ?? err.errorInfo?.status;
-				throw new FcmError(err.code ?? "messaging/unknown", err.message ?? "error FCM", status);
-			} finally {
-				if (timer) clearTimeout(timer);
-			}
+				FCM_TIMEOUT_MS,
+			);
 		},
 	};
 }

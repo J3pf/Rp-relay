@@ -62,6 +62,7 @@ export const APNS_BAD_TOKEN = "Unregistered";
 export const BAD_DEVICE_TOKEN = "BadDeviceToken";
 const APNS_TIMEOUT_MS = 10_000;
 const APNS_IDLE_TIMEOUT_MS = 5 * MINUTE;
+const MAX_ERROR_BODY_BYTES = 8192;
 
 /** Prefix-truncates at a Unicode code-point boundary, with an absolute 64-byte APNs header limit. */
 export function fitApnsCollapseId(value: string): string {
@@ -112,6 +113,7 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 	const idleTimeoutMs = options.idleTimeoutMs ?? APNS_IDLE_TIMEOUT_MS;
 	const sessions = new Map<string, ApnsHttp2Client>();
 	const sessionErrorListeners = new WeakMap<ApnsHttp2Client, Set<(error: Error) => void>>();
+	let closed = false;
 	const notifySessionError = (session: ApnsHttp2Client, error: Error): void => {
 		const listeners = sessionErrorListeners.get(session);
 		if (!listeners || listeners.size === 0) return;
@@ -132,6 +134,7 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 		if (destroy) destroySession(session);
 	};
 	const getSession = (authority: string): ApnsHttp2Client => {
+		if (closed) throw new ApnsError("apns/closed", 0, "APNs cerrado");
 		const existing = sessions.get(authority);
 		if (existing && !existing.closed && !existing.destroyed) return existing;
 		const session = clientFactory(authority);
@@ -174,6 +177,7 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 			let settled = false;
 			let timer: NodeJS.Timeout | undefined;
 			const chunks: Buffer[] = [];
+			let bodyBytes = 0;
 			const listeners = sessionErrorListeners.get(session);
 			const cleanup = () => {
 				if (timer !== undefined) {
@@ -213,7 +217,18 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 			req.once("response", (headers) => {
 				status = Number(headers[":status"] ?? 0);
 			});
-			req.on("data", (chunk: Buffer | string) => chunks.push(Buffer.from(chunk)));
+			req.on("data", (chunk: Buffer | string) => {
+				if (bodyBytes >= MAX_ERROR_BODY_BYTES) return;
+				const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+				const remaining = MAX_ERROR_BODY_BYTES - bodyBytes;
+				if (buf.length > remaining) {
+					chunks.push(buf.subarray(0, remaining));
+					bodyBytes = MAX_ERROR_BODY_BYTES;
+				} else {
+					chunks.push(buf);
+					bodyBytes += buf.length;
+				}
+			});
 			if (typeof req.on === "function") {
 				req.on("error", fail);
 			} else {
@@ -265,18 +280,21 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 
 	return {
 		async send(msg) {
+			if (closed) throw new ApnsError("apns/closed", 0, "APNs cerrado");
 			const token = getProviderToken();
 			try {
 				await sendRequest(msg, token);
 			} catch (error) {
 				if (!(error instanceof ApnsError) || error.status !== 403 || error.code !== "ExpiredProviderToken") throw error;
+				if (closed) throw new ApnsError("apns/closed", 0, "APNs cerrado");
 				if (cachedToken?.value === token) cachedToken = null;
 				await sendRequest(msg, getProviderToken());
 			}
 		},
 		close() {
+			closed = true;
 			for (const s of sessions.values()) {
-				notifySessionError(s, new ApnsError("apns/session-error", 0, "APNs cerrado"));
+				notifySessionError(s, new ApnsError("apns/closed", 0, "APNs cerrado"));
 				destroySession(s);
 			}
 			sessions.clear();
