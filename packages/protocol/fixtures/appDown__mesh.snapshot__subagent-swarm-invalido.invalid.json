@@ -1,0 +1,41 @@
+{
+  "v": 1,
+  "t": "mesh.snapshot",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "m-pc1",
+    "generatedAt": 1760342400000,
+    "groups": [],
+    "nodes": [
+      {
+        "agentId": "m-pc1:orchestrator",
+        "machineId": "m-pc1",
+        "machineName": "PC principal",
+        "machineColor": "#4F7DF3",
+        "name": "orchestrator",
+        "cwd": "/workspace/project",
+        "gitBranch": "main",
+        "model": "anthropic/claude-sonnet",
+        "status": "working",
+        "activity": "Coordinating swarm",
+        "online": true,
+        "role": "orchestrator",
+        "parentAgentId": null,
+        "groupId": null,
+        "todos": null,
+        "subagents": [
+          {
+            "taskId": "task-swarm-001",
+            "agent": "gentle-ai-worker",
+            "status": "running",
+            "swarmRole": 42,
+            "workflowPhase": "implement"
+          }
+        ],
+        "lastCommAt": null,
+        "openPromptCount": 0
+      }
+    ],
+    "edges": []
+  }
+}

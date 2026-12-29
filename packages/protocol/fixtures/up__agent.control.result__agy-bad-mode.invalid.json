@@ -1,0 +1,15 @@
+{
+  "v": 1,
+  "t": "agent.control.result",
+  "id": "01JA0000000000000000000421",
+  "ts": 1760342400000,
+  "d": {
+    "reqId": "01JA0000000000000000000416",
+    "ok": true,
+    "action": "set_agy_mode",
+    "agy": {
+      "available": true,
+      "mode": "yolo"
+    }
+  }
+}

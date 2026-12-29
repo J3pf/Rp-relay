@@ -25,8 +25,12 @@ curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
 sudo apt-get install -y nodejs build-essential   # build-essential sólo si better-sqlite3 no trae binario para tu CPU
 # 2. Usuario de servicio y paquete
 sudo useradd --system --home /var/lib/rp-relay --shell /usr/sbin/nologin rp-relay
-# El paquete no se publica en el registro público de npm; se instala el tarball oficial de GitHub Releases:
-sudo npm install -g https://github.com/J3pf/Rp-relay/releases/download/v0.12.1/j3pf-rp-relay-0.12.1.tgz
+# El paquete no se publica en el registro público de npm; se instala el tarball oficial de GitHub Releases
+# (descarga también SHA256SUMS y verifica con `sha256sum -c` antes de instalar):
+curl -fsSLO https://github.com/J3pf/Rp-relay/releases/download/v0.14.0/j3pf-rp-relay-0.14.0.tgz
+curl -fsSLO https://github.com/J3pf/Rp-relay/releases/download/v0.14.0/SHA256SUMS
+sha256sum -c --ignore-missing SHA256SUMS
+sudo npm install -g ./j3pf-rp-relay-0.14.0.tgz
 sudo rp-relay init --public-url https://relay.midominio.com        # crea /etc/rp-relay/config.json y la base de datos
 sudo chown -R rp-relay:rp-relay /var/lib/rp-relay
 # 3. systemd
@@ -87,30 +91,34 @@ El teléfono necesita Tailscale activo. FCM, si lo configuras, sigue funcionando
 
 ## Configuración
 
-`/etc/rp-relay/config.json` (cada clave puede sobrescribirse con `RP_*`; todas tienen valor por defecto):
+`/etc/rp-relay/config.json` (ruta sobrescribible con `RP_CONFIG`; casi todas las claves aceptan sobrescritura por variables `RP_*` y tienen valor por defecto):
 
 | Clave | Por defecto | Variable | Descripción |
 |---|---|---|---|
 | `listen.host` / `listen.port` | `127.0.0.1` / `8787` | `RP_LISTEN_HOST` / `RP_LISTEN_PORT` | Dónde escucha. Detrás de proxy en loopback se confía en `X-Forwarded-For` |
-| `listen.httpPort` | `80` | `RP_HTTP_PORT` | Puerto del desafío ACME |
-| `publicUrl` | `http://127.0.0.1:8787` | `RP_PUBLIC_URL` | URL que verán app y plugins (QR de emparejamiento) |
+| `listen.httpPort` | `80` (ACME) | `RP_HTTP_PORT` | Puerto del desafío ACME HTTP-01 (opcional) |
+| `publicUrl` | `http://127.0.0.1:8787` | `RP_PUBLIC_URL` | URL `http(s)://` que verán app y plugins (QR de emparejamiento) |
 | `dataDir` | `/var/lib/rp-relay` | `RP_DATA_DIR` | `relay.db`, `blobs/`, `backups/`, `admin.token`, `acme/` |
 | `relayName` | `rp-relay` | `RP_RELAY_NAME` | Nombre mostrado en la app |
 | `logLevel` | `info` | `LOG_LEVEL` / `RP_LOG_LEVEL` | Nivel de log (`trace` omite cuerpos de payload y redacta secretos) |
-| `trustProxy` | auto | `RP_TRUST_PROXY` | Confiar en `X-Forwarded-For` (auto si escucha en loopback) |
+| `profile` | — (`"full"` \| `"single-host"`) | `RP_PROFILE` | Perfil operativo; `"single-host"` ajusta `limits.directPingMs` por defecto a `45000` para túneles |
+| `trustProxy` | auto | `RP_TRUST_PROXY` | Confiar en `X-Forwarded-For` (`"127.0.0.1, ::1"` si `listen.host` es loopback, `false` en caso contrario) |
 | `fcm.serviceAccountFile` | — | `RP_FCM_SERVICE_ACCOUNT_FILE` | Activa FCM (opcional) |
-| `apns.*` | — | `RP_APNS_KEY_ID` / `RP_APNS_TEAM_ID` / `RP_APNS_KEY_FILE` / `RP_APNS_BUNDLE_ID` (`RP_APNS_TOPIC`) / `RP_APNS_ENV` | Activa APNs HTTP/2 para iOS (opcional) |
-| `tls` | — | `RP_TLS_CERT`+`RP_TLS_KEY` / `RP_ACME_DOMAIN`+`RP_ACME_EMAIL` | TLS integrado |
+| `apns.{keyId,teamId,keyFile,bundleId,env}` | `env: "production"` | `RP_APNS_KEY_ID` / `RP_APNS_TEAM_ID` / `RP_APNS_KEY_FILE` / `RP_APNS_BUNDLE_ID` (`RP_APNS_TOPIC`) / `RP_APNS_ENV` | Activa APNs HTTP/2 para iOS (opcional) |
+| `tls` | — | `RP_TLS_CERT`+`RP_TLS_KEY` / `RP_ACME_DOMAIN`+`RP_ACME_EMAIL` (`tls.acme.directoryUrl` sólo JSON) | TLS integrado (archivos PEM o ACME Let's Encrypt) |
 | `backup` | `{enabled:true, intervalMinutes:60, keepDays:7}` | `RP_BACKUP_ENABLED` / `RP_BACKUP_INTERVAL_MINUTES` / `RP_BACKUP_KEEP_DAYS` | Copias `VACUUM INTO` / backup incremental |
-| `limits.blobMaxBytes` / `blobTotalMaxBytes` | 26214400 / 1073741824 | `RP_BLOB_MAX_BYTES` / `RP_BLOB_TOTAL_MAX_BYTES` | Tamaño máx. por adjunto y cuota total |
-| `limits.blobTtlDays` | 7 | `RP_BLOB_TTL_DAYS` | Caducidad de adjuntos |
-| `limits.eventRetentionDays` / `eventsPerAgent` | 7 / 5000 | `RP_EVENT_RETENTION_DAYS` / `RP_EVENTS_PER_AGENT` | Retención del historial |
-| `limits.offlineAgentRetentionDays` / `promptRetentionDays` | 7 / 30 | `RP_OFFLINE_AGENT_RETENTION_DAYS` / `RP_PROMPT_RETENTION_DAYS` | Retención de agentes offline y prompts cerrados |
-| `limits.promptGraceSeconds` | 120 | `RP_PROMPT_GRACE_SECONDS` | Gracia antes de cancelar prompts de un agente desconectado |
-| `limits.userMessageTimeoutMs` | 10000 | `RP_USER_MESSAGE_TIMEOUT_MS` | Espera del `user.message.ack` del plugin |
-| `limits.maxBufferedBytes` / `hardBufferedBytes` | 1 MiB / 16 MiB | `RP_MAX_BUFFERED_BYTES` / `RP_HARD_BUFFERED_BYTES` | Contrapresión por cliente (descarta deltas / cierra con 1013) |
-| `limits.pairAttemptsPerMinute` | 5 | `RP_PAIR_ATTEMPTS_PER_MINUTE` | Intentos de emparejamiento por IP y minuto |
-| `limits.directPingMs` | `300000` (`45000` en `single-host`) | `RP_DIRECT_PING_MS` | Intervalo de ping WS en canal `mode=direct` |
+| `limits.blobMaxBytes` / `blobTotalMaxBytes` | `26214400` / `1073741824` | `RP_BLOB_MAX_BYTES` / `RP_BLOB_TOTAL_MAX_BYTES` | Tamaño máx. por adjunto (25 MiB) y cuota total (1 GiB) |
+| `limits.blobTtlDays` | `7` | `RP_BLOB_TTL_DAYS` | Caducidad de adjuntos |
+| `limits.eventRetentionDays` / `eventsPerAgent` | `7` / `5000` | `RP_EVENT_RETENTION_DAYS` / `RP_EVENTS_PER_AGENT` | Retención del historial |
+| `limits.offlineAgentRetentionDays` / `promptRetentionDays` | `7` / `30` | `RP_OFFLINE_AGENT_RETENTION_DAYS` / `RP_PROMPT_RETENTION_DAYS` | Retención de agentes offline y prompts cerrados |
+| `limits.promptGraceSeconds` | `120` | `RP_PROMPT_GRACE_SECONDS` | Gracia antes de cancelar prompts de un agente desconectado |
+| `limits.userMessageTimeoutMs` | `10000` | `RP_USER_MESSAGE_TIMEOUT_MS` | Espera del `user.message.ack` del plugin |
+| `limits.maxBufferedBytes` / `hardBufferedBytes` | `1048576` / `16777216` | `RP_MAX_BUFFERED_BYTES` / `RP_HARD_BUFFERED_BYTES` | Contrapresión por cliente (1 MiB descarta deltas / 16 MiB cierra con `1013`) |
+| `limits.hostRequestTimeoutMs` | `15000` | `RP_HOST_REQUEST_TIMEOUT_MS` | Tiempo máximo de espera por respuesta RPC de `rp-host` |
+| `limits.helloTimeoutMs` | `10000` | `RP_HELLO_TIMEOUT_MS` | Tiempo máximo para recibir `*.hello` tras abrir una conexión WS |
+| `limits.pairAttemptsPerMinute` | `5` | `RP_PAIR_ATTEMPTS_PER_MINUTE` | Intentos de emparejamiento por IP y minuto |
+| `limits.maxWsPerDevice` / `maxWsPerMachine` / `maxWsTotal` | `32` / límite por máquina / `1024` | `RP_MAX_WS_PER_DEVICE` / `RP_MAX_WS_PER_MACHINE` / `RP_MAX_WS_TOTAL` | Límites de conexiones WS concurrentes por dispositivo, por máquina y totales |
+| `limits.directPingMs` / `directPongTimeoutMs` | `300000` (`45000` en `single-host`) / `20000` | `RP_DIRECT_PING_MS` / `RP_DIRECT_PONG_TIMEOUT_MS` | Intervalo de ping y espera de pong WS en canal `mode=direct` |
 
 ## Firebase (opcional: sólo mejora la batería del teléfono)
 
@@ -139,7 +147,7 @@ El cuerpo de cada push se cifra con AES‑256‑GCM con una clave por dispositiv
 | `rp-relay backup now \| list` | Copia de seguridad inmediata / listado |
 | `rp-relay restore <archivo> [--force]` | Verifica `PRAGMA integrity_check` y restaura (relay parado; la base anterior se conserva como `relay.db.pre-restore-…`) |
 | `rp-relay migrate` | Migraciones (con copia previa) |
-| `rp-relay doctor` | Config, permisos, DB, disco, copias, FCM, TLS, `publicUrl` alcanzable y reloj |
+| `rp-relay doctor` | Config, permisos, DB, disco, copias, adjuntos, FCM, APNs, TLS, `publicUrl` alcanzable y reloj |
 
 ## Operación
 
@@ -147,10 +155,10 @@ El cuerpo de cada push se cifra con AES‑256‑GCM con una clave por dispositiv
 - **Copias:** cada hora (`VACUUM INTO dataDir/backups/rp-AAAAMMDD-HHMMSS.db`, 7 días). Antes de cada migración sobre una base
   con datos se hace una copia adicional. Para réplica continua usa Litestream sobre `relay.db` (opcional).
   Restaurar: `systemctl stop rp-relay && rp-relay restore <archivo> && systemctl start rp-relay`.
-- **Actualizar:** `sudo npm i -g https://github.com/J3pf/Rp-relay/releases/download/v0.12.1/j3pf-rp-relay-0.12.1.tgz && sudo systemctl restart rp-relay`. El cierre ordenado avisa a todos los
+- **Actualizar:** vuelve a ejecutar `sudo ./deploy/install.sh --public-url https://relay.midominio.com` (detiene `rp-relay`, descarga y verifica `SHA256SUMS`, instala, migra y reinicia), o a mano deteniendo el servicio antes de instalar: `sudo systemctl stop rp-relay && curl -fsSLO https://github.com/J3pf/Rp-relay/releases/download/v0.14.0/j3pf-rp-relay-0.14.0.tgz && curl -fsSLO https://github.com/J3pf/Rp-relay/releases/download/v0.14.0/SHA256SUMS && sha256sum -c --ignore-missing SHA256SUMS && sudo npm i -g ./j3pf-rp-relay-0.14.0.tgz && sudo systemctl start rp-relay`. El cierre ordenado avisa a todos los
   clientes con `1012` y reconectan de inmediato; las migraciones se aplican al arrancar.
 - **Entrega del release:** los canales de entrega son la imagen `ghcr.io/j3pf/rp-relay` y el GitHub Release, que adjunta el tarball
-  `j3pf-rp-relay-<versión>.tgz` (empaquetado con `@j3pf/rp-protocol` incluido, de modo que `npm i -g` funciona sin registro).
+  `j3pf-rp-relay-<versión>.tgz` (empaquetado con `@j3pf/rp-protocol` incluido, de modo que `npm i -g` funciona sin registro) junto con su archivo de sumas `SHA256SUMS`.
   `@j3pf/rp-relay` y `@j3pf/rp-protocol` **no** se publican en npm todavía: el job `npm` del workflow queda detrás de la
   variable de repositorio `RP_PUBLISH_NPM=true` (y de un secreto `NPM_TOKEN` que aún no existe) y el Release no depende de él.
   El propio workflow instala el tarball en un prefijo temporal y exige que `rp-relay --version` coincida con la etiqueta antes
@@ -354,11 +362,13 @@ sudo -u rp-relay RP_CONFIG=/etc/rp-relay/config.json rp-relay doctor
 El asistente evaluará automáticamente:
 - ✓ Versión del runtime de Node.js (requiere Node ≥ 22).
 - ✓ Lectura y sintaxis de `/etc/rp-relay/config.json`.
-- ✓ Directorio de datos y permisos seguros de `admin.token` (`600`).
-- ✓ Integridad física y versión del esquema de `relay.db`.
+- ✓ Directorio de datos (`700`) y permisos seguros de `admin.token` (`600`).
+- ✓ Integridad física (`quick_check`), versión del esquema y permisos (`600`) de `relay.db*`.
 - ✓ Espacio libre en disco.
-- ✓ Estado y presencia de copias de seguridad horarias.
-- ✓ Configuración de Firebase Cloud Messaging (si está activo).
+- ✓ Estado y presencia de copias de seguridad horarias y directorio de adjuntos (`blobs/`).
+- ✓ Configuración y permisos (`600`) de Firebase Cloud Messaging (si está activo).
+- ✓ Configuración, formato de clave `.p8` y permisos (`600`) de APNs para iOS (si está activo).
+- ✓ Certificado/clave TLS (`600`) o configuración ACME (si está activo).
 - ✓ Accesibilidad y latencia hacia la `publicUrl`.
 - ✓ Sincronización del reloj del sistema contra el servidor HTTP.
 

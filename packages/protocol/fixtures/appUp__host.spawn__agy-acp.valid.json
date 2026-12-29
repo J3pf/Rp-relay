@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "t": "host.spawn",
+  "id": "01JA0000000000000000000401",
+  "ts": 1760342400000,
+  "d": {
+    "machineId": "01JA0000000000000000000001",
+    "cwd": "/home/u/proyectos/api",
+    "name": "agy-refactor",
+    "launcher": "agy",
+    "backend": "acp",
+    "initialPrompt": "Review relay hardening",
+    "continueLast": true,
+    "model": "gemini-2.5-pro",
+    "effort": "high",
+    "mode": "accept-edits",
+    "sandbox": true,
+    "agent": "architect",
+    "addDirs": [
+      "/home/u/proyectos/shared"
+    ],
+    "resumeConversationId": "conv-01JA0001"
+  }
+}

@@ -46,15 +46,15 @@ Objeto que sustituye a un campo de texto en claro:
 Valores exactos de `t` e `id` (lo que hace interoperable a la máquina con la app; una discrepancia hace que
 el descifrado falle, así que se fijan aquí):
 
-| Campo sellado | `t` | `id` |
-|---|---|---|
-| `prompt.open`: `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` |
-| `prompt.answer`: `text`, `answers[].text` | `prompt.answer` | `promptId` |
-| `prompt.settled.preview` | `prompt.settled` | `promptId` |
-| `agent.event.text` / `preview` / `detail` | `agent.event` | — (cadena vacía) |
-| `agent.snapshot[].lastPreview` | `agent.snapshot` | `seq` del mensaje |
-| cuerpo de push (objeto `PushPromptBody`) | `push` | — (cadena vacía) |
-| `user.message.text` | `user.message` | `clientMsgId` |
+| Campo sellado | `t` | `id` | Estado |
+|---|---|---|---|
+| `prompt.open` (y sus entradas `sealedViews[]`): `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` | Implementado (`v0.14.0`) |
+| `prompt.answer`: `answer.text`, `answer.answers[].text` | `prompt.answer` | `promptId` | Implementado (`v0.14.0`) |
+| cuerpo de push (`PushPromptBody` dentro de `prompt.open.push[].body` / `PushSealed.enc`) | `push` | — (cadena vacía) | Implementado (`v0.14.0`) |
+| `user.message`: `text` | `user.message` | `clientMsgId` | Implementado (`v0.14.0`) |
+| `PushSettledBody.preview` / `AgentSummary.lastMessagePreview` | `agent.preview` *(reservado)* | — | Pendiente |
+| `AgentEvent.e` / `AgentSnapshot.entries` | `agent.event` / `agent.snapshot` *(reservado)* | — / `seq` | Pendiente |
+| `CommView.text` / `MeshEdge.lastPreview` | `mesh.comm` *(reservado)* | `commId` | Pendiente |
 
 `keyIdEmisor` es siempre el `k` que viaja dentro del propio objeto sellado.
 
@@ -69,22 +69,23 @@ respondida.
 Aditivo: las uniones aceptan la cadena en claro (v1) y el objeto sellado. Un cliente que no anuncia `enc1`
 sigue recibiendo y enviando texto en claro.
 
-**Implementado en v0.12.0** — estos son los campos que el esquema acepta actualmente como `string | sealed`:
+**Implementado en v0.14.0** — estos son los campos que el esquema acepta actualmente como `string | sealed`:
 
 | Mensaje | Campos |
 |---|---|
 | `prompt.open` | `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` |
-| `prompt.open.sealedFor` | dispositivo destinatario del contenido sellado (la clave es del par máquina ⇄ dispositivo) |
-| push del prompt (cuerpo por dispositivo) | el objeto sellado completo (`push[]`) |
+| `prompt.open.sealedFor` | dispositivo destinatario del contenido sellado (modo un único dispositivo; la clave es del par máquina ⇄ dispositivo) |
+| `prompt.open.sealedViews` | array (`PromptSealedView[]`, máx. 64) de vistas selladas por dispositivo `{ deviceId, title, message?, context?, options?, questions?, allowFreeText? }` enviadas de `agent → relay`; el relay elimina `sealedViews` antes de difundir y proyecta a cada conexión `enc1` su propia vista |
+| push del prompt (cuerpo por dispositivo) | el objeto sellado completo (`prompt.open.push[]` / `PushSealed.enc`) |
 | `user.message` | `text` |
-| `prompt.answer` / `POST /v1/prompts/{id}/answer` | `answer.text`, `answer.answers[].text` |
+| `prompt.answer` / `POST /v1/prompts/{id}/answer` | `answer.text` (tanto `{ text }` como `{ optionIds, text? }`), `answer.answers[].text` |
 
-**Pendiente (no implementado en v0.12.0)** — el esquema todavía los mantiene en claro:
+**Pendiente (no implementado en v0.14.0)** — el esquema todavía los mantiene en claro:
 
-- `agent.event`: `text`, `preview`, `detail`
-- `prompt.settled.preview`
-- `agent.snapshot[].lastPreview`
-- `mesh.conversation` y el resto de `mesh.*`: `text` de cada mensaje
+- `AgentEvent.e` (eventos de Pi en streaming y persistidos)
+- `AgentSnapshot.entries` (entradas de historial en claro)
+- `AgentSummary.lastMessagePreview` y `PushSettledBody.preview`
+- `CommEvent.text`, `CommView.text` y `MeshEdge.lastPreview` en `mesh.*` / `/v1/mesh*`
 
 Metadatos que **siguen** en claro por necesidad de enrutado (y se declaran en §8): ids, tipos, `kind`,
 `category`, `danger`, `agentId`, `machineId`, estados, marcas de tiempo, tamaños y `sha256` del ciphertext.
@@ -107,9 +108,10 @@ AAD_chunk         = keyIdEmisor || 0x00 || "blob" || 0x00 || nonceBase || índic
 
 ## 6. Capacidades
 
-- `MachineSummary` (en `app.welcome.machines`, `machines.update` y `GET /v1/machines`) emite `caps: ["enc1"]` cuando la máquina registró `pubkey`.
+- `agent.hello` acepta `caps?: string[]`. El relay conserva `caps` en la conexión activa del agente y lo refleja en `AgentSummary.caps` (en `app.welcome.agents` y `agents.update`) mientras el agente está online.
+- `MachineSummary` (en `app.welcome.machines`, `machines.update` y `GET /v1/machines`) emite `caps: ["enc1"]` cuando la máquina registró `pubkey` y **no** todos sus agentes conectados declararon explícitamente `caps` sin `"enc1"` (si todos los agentes vivos de esa máquina anunciaron `caps` sin `"enc1"`, `MachineSummary.caps` se omite para no forzar cifrado con agentes que sólo operan en claro).
 - Cada entrada de `AgentDeviceEntry` (en `agent.welcome.devices` y `agent.devices.update`) emite `caps: ["enc1"]`.
-- `app.hello` acepta `caps: string[]` (donde `"enc1"` habilita la entrega de contenido sellado a esa conexión). Los campos opcionales `caps` en `agent.welcome`, `agents.update` y `app.welcome` se reservan en el esquema para evolución futura.
+- `app.hello` acepta `caps?: string[]` (donde `"enc1"` habilita la entrega de contenido sellado a esa conexión). Los campos opcionales `caps` en `agent.welcome` y `app.welcome` se reservan en el esquema para evolución futura.
 - Regla de activación: un mensaje se sella **sólo si** el emisor tiene la clave pública del par, la tiene
   pinneada (§7) y el otro extremo anunció `enc1`. En cualquier otro caso se envía en claro y la UI indica
   "sin cifrado de extremo a extremo" para esa máquina.
@@ -182,15 +184,21 @@ prompt.open  ──┬─►  push[deviceA] = seal(K(machine,deviceA), PushPromp
   El coste es despreciable y evita depender de una clave compartida por todos.
 - Si la máquina no conoce la clave de un dispositivo (v1, sin `enc1`), cae al push en claro de siempre con
   `pushKey`. La degradación es por dispositivo, nunca global.
+- Para la entrega interactiva en primer plano (`prompt.opened`, `app.welcome.openPrompts` y `GET /v1/prompts`)
+  con múltiples dispositivos emparejados, el agente adjunta `prompt.open.sealedViews` (hasta 64 entradas
+  `PromptSealedView`, una por `deviceId`). El relay nunca descifra esas vistas: proyecta la vista
+  correspondiente al `deviceId` del receptor (sólo si anunció `enc1`) y siempre elimina `sealedViews` y
+  `push` del mensaje saliente.
 
 ### Previews y resúmenes
 
-Objetivo del contrato, **no implementado en 0.10.0**: `lastMessagePreview`, `prompt.settled.preview` y los
-textos del mesh pasan a `SealedText` y los sella quien tiene el texto (la máquina o el agente). Hoy el relay
-sigue calculando `lastMessagePreview` (`src/domain/agents.ts`), sigue truncando el texto de las
-comunicaciones en el `lastPreview` del mesh (`src/domain/mesh/topology.ts`) y sigue persistiendo el payload
-completo de cada evento (`src/db/repos/events.ts`). Cerrar esos caminos es trabajo pendiente y así se
-documenta en el release.
+Objetivo del contrato, **no implementado en v0.14.0**: `AgentSummary.lastMessagePreview`,
+`PushSettledBody.preview` y los textos del mesh (`CommView.text` / `MeshEdge.lastPreview`) pasan a
+`SealedText` y los sella quien tiene el texto (la máquina o el agente). Hoy el relay sigue calculando
+`lastMessagePreview` (`src/domain/agents.ts`), sigue truncando el texto de las comunicaciones en el
+`lastPreview` del mesh (`src/domain/mesh/topology.ts`) y sigue persistiendo el payload completo de cada
+evento (`src/db/repos/events.ts`). Cerrar esos caminos es trabajo pendiente y así se documenta en el
+release.
 
 ## 11. Compatibilidad
 
@@ -202,11 +210,14 @@ documenta en el release.
 - El relay **nunca** descifra ni valida contenido sellado: lo trata como cadena opaca para almacenar, paginar
   y reenviar.
 - El contenido sellado sólo se entrega a conexiones que anunciaron `enc1` **y** que pertenecen al dispositivo
-  para el que se selló (`prompt.open.sealedFor`); a las demás (incluidas respuestas de `GET /v1/prompts`,
-  `app.welcome.openPrompts` y `prompt.opened`) se les manda la forma sin contenido (`redacted: true`, sin `tool`,
-  `placeholder`, `sealedFor` ni `push`), nunca datos cifrados que no pueden abrir. Sin `sealedFor`, el contenido
-  sellado no se difunde y viaja únicamente en el push de cada dispositivo. En `prompt.resolved`, una respuesta con
-  `SealedText` sólo se entrega a conexiones `enc1` de `byDeviceId` (el resto recibe `answer: null`).
+  destinatario, ya sea por coincidencia en `prompt.open.sealedViews[].deviceId` (proyectando su
+  `PromptSealedView` específica) o por `prompt.open.sealedFor`; a las demás (incluidas respuestas de
+  `GET /v1/prompts`, `app.welcome.openPrompts` y `prompt.opened`) se les manda la forma sin contenido
+  (`redacted: true`, sin `tool`, `placeholder`, `sealedFor`, `sealedViews` ni `push`), nunca datos cifrados
+  que no pueden abrir. `sealedViews` y `push` se eliminan siempre antes de enviar a las apps. Sin
+  `sealedViews` ni `sealedFor`, el contenido sellado no se difunde por WS y viaja únicamente en el push de
+  cada dispositivo. En `prompt.resolved`, una respuesta con `SealedText` sólo se entrega a conexiones `enc1`
+  de `byDeviceId` (el resto recibe `answer: null`).
 - La redacción configurada (`agent.redacted === 1`) gana siempre sobre el contenido sellado en todas las superficies
   (`push`, `prompt.opened`, `app.welcome.openPrompts`, `GET /v1/prompts` y `prompt.resolved`).
 

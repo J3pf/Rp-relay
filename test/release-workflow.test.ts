@@ -14,6 +14,12 @@ import { describe, expect, it } from "vitest";
 
 const workflow = readFileSync(join(process.cwd(), ".github/workflows/release.yml"), "utf8");
 const ciWorkflow = readFileSync(join(process.cwd(), ".github/workflows/ci.yml"), "utf8");
+const loadWorkflow = readFileSync(join(process.cwd(), ".github/workflows/load.yml"), "utf8");
+const dockerfile = readFileSync(join(process.cwd(), "Dockerfile"), "utf8");
+const installScript = readFileSync(join(process.cwd(), "deploy/install.sh"), "utf8");
+const composeFile = readFileSync(join(process.cwd(), "deploy/docker-compose.yml"), "utf8");
+const caddyfile = readFileSync(join(process.cwd(), "deploy/Caddyfile"), "utf8");
+const caddyfileDocker = readFileSync(join(process.cwd(), "deploy/Caddyfile.docker"), "utf8");
 const manifest = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")) as {
 	version: string;
 	bundledDependencies?: string[];
@@ -114,15 +120,18 @@ describe("release workflow", () => {
 		}
 	});
 
-	it("packs the installable tarball and attaches it to the release", () => {
+	it("packs the installable tarball, generates SHA256SUMS, and attaches both to the release", () => {
 		const release = jobs().get("github-release");
 		expect(release).toBeDefined();
 		// `deploy/install.sh` runs `npm install -g <release tarball>`, so the release job must build and pack.
 		expect(release).toMatch(/^\s{6}-\s+run:\s*npm ci\s*$/m);
 		expect(release).toMatch(/^\s{6}-\s+run:\s*npm run build\s*$/m);
 		expect(release).toMatch(/^\s{6}-\s+run:\s*npm pack\s*$/m);
-		// and the artifact has to reach the release, not stay in the workspace
-		expect(release).toMatch(/files:\s*\S*\.tgz/);
+		expect(release).toMatch(/sha256sum j3pf-rp-relay-\*\.tgz > SHA256SUMS/);
+		// Both tarball and checksum manifest must be attached to the GitHub Release.
+		expect(release).toMatch(/files:\s*(?:\|\n(?:\s+\S+\n?)+|\S+)/);
+		expect(release).toMatch(/j3pf-rp-relay-\*\.tgz/);
+		expect(release).toMatch(/^\s+SHA256SUMS\s*$/m);
 	});
 
 	it("installs the packed tarball and checks the version before releasing", () => {
@@ -184,6 +193,9 @@ describe("release workflow", () => {
 		expect(topPermissions(ciWorkflow)).toContain("contents: read");
 		expect(topPermissions(ciWorkflow)).not.toMatch(/:\s*write/);
 
+		expect(topPermissions(loadWorkflow)).toContain("contents: read");
+		expect(topPermissions(loadWorkflow)).not.toMatch(/:\s*write/);
+
 		expect(topPermissions(workflow)).toContain("contents: read");
 		expect(topPermissions(workflow)).not.toMatch(/:\s*write/);
 
@@ -198,5 +210,45 @@ describe("release workflow", () => {
 			expect(jobPermissions(npm)).toContain("id-token: write");
 			expect(jobPermissions(npm)).not.toContain("contents: write");
 		}
+	});
+
+	it("pins all GitHub Actions across ci, release, and load workflows to 40-char commit SHAs", () => {
+		for (const [name, content] of [
+			["ci.yml", ciWorkflow],
+			["release.yml", workflow],
+			["load.yml", loadWorkflow],
+		] as const) {
+			const uses = [...content.matchAll(/uses:\s*([^\s#]+)/g)].map((m) => m[1]!);
+			expect(uses.length, `${name} should declare actions`).toBeGreaterThan(0);
+			for (const ref of uses) {
+				expect(ref, `${name} action ${ref} must be pinned to a 40-char commit SHA`).toMatch(/^[^@]+@[0-9a-f]{40}$/);
+			}
+		}
+	});
+
+	it("passes load workflow duration via env and validates digits before execution", () => {
+		expect(loadWorkflow).not.toMatch(/run:.*\$\{\{\s*inputs\.duration/);
+		expect(loadWorkflow).toMatch(/DURATION:\s*\$\{\{\s*inputs\.duration\s*\|\|\s*'300'\s*\}\}/);
+		expect(loadWorkflow).toMatch(/\[\[\s*!\s*"\$DURATION"\s*=~\s*\^\[0-9\]\+\$\s*\]\]/);
+		expect(loadWorkflow).toMatch(/--duration\s+"\$DURATION"/);
+	});
+
+	it("pins Dockerfile base images by digest, blocks /admin* in Caddyfiles, and syncs deploy defaults", () => {
+		const fromLines = [...dockerfile.matchAll(/^FROM\s+(\S+)/gm)].map((m) => m[1]!);
+		expect(fromLines.length).toBeGreaterThanOrEqual(2);
+		for (const image of fromLines) {
+			expect(image, `Dockerfile FROM ${image} must be pinned by sha256 digest`).toMatch(/@sha256:[0-9a-f]{64}$/);
+		}
+
+		expect(caddyfile).toMatch(/respond\s+\/admin\*\s+404/);
+		expect(caddyfileDocker).toMatch(/respond\s+\/admin\*\s+404/);
+
+		expect(installScript).toContain(`DEFAULT_VERSION="${manifest.version}"`);
+		expect(installScript).toContain("SHA256SUMS");
+		expect(installScript).toContain("sha256sum -c");
+		expect(installScript.indexOf("systemctl stop rp-relay")).toBeLessThan(
+			installScript.indexOf('npm install -g "$INSTALL_SRC"'),
+		);
+		expect(composeFile).toContain(`ghcr.io/j3pf/rp-relay:\${RP_RELAY_VERSION:-${manifest.version}}`);
 	});
 });

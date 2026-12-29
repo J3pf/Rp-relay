@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM node:22-bookworm-slim AS build
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
 WORKDIR /app
 # better-sqlite3 usa binarios precompilados; las herramientas de compilación son el respaldo (arm64 sin prebuild)
 RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ && rm -rf /var/lib/apt/lists/*
@@ -15,7 +15,7 @@ RUN npm run build \
     && npm prune --omit=dev \
     && npm cache clean --force
 
-FROM node:22-bookworm-slim
+FROM node:22-bookworm-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e
 LABEL org.opencontainers.image.title="rp-relay" \
       org.opencontainers.image.description="Self-hosted relay connecting Pi agents with the RP Android app" \
       org.opencontainers.image.source="https://github.com/j3pf/rp-relay"

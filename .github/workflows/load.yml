@@ -9,16 +9,27 @@ on:
         description: "Duración en segundos"
         default: "300"
 
+permissions:
+  contents: read
+
 jobs:
   load:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
       - run: npm run build
       # 50 agentes × 20 ev/s (1 000 ev/s agregados), objetivo p99 < 50 ms (RESILIENCIA §4)
-      - run: npm run test:load -- --agents 50 --rate 20 --duration ${{ inputs.duration || 300 }} --p99 50
+      - name: Prueba de carga y resiliencia
+        env:
+          DURATION: ${{ inputs.duration || '300' }}
+        run: |
+          if [[ ! "$DURATION" =~ ^[0-9]+$ ]]; then
+            echo "error: duration debe ser un entero positivo (recibido: $DURATION)" >&2
+            exit 1
+          fi
+          npm run test:load -- --agents 50 --rate 20 --duration "$DURATION" --p99 50

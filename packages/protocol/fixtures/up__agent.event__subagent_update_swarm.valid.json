@@ -1,0 +1,37 @@
+{
+  "v": 1,
+  "t": "agent.event",
+  "ts": 1760342400000,
+  "d": {
+    "epoch": "01JA0000000000000000000E01",
+    "seq": 61,
+    "e": {
+      "type": "subagent_update",
+      "taskId": "task-swarm-001",
+      "agent": "gentle-ai-worker",
+      "label": "Hardening workflow",
+      "status": "running",
+      "model": "claude-sonnet-4",
+      "thinking": "high",
+      "startedAt": 1760342390000,
+      "endedAt": null,
+      "durationMs": 5000,
+      "turns": 1,
+      "toolCalls": 3,
+      "tokens": {
+        "prompt": 800,
+        "completion": 200,
+        "total": 1000
+      },
+      "cost": 0.01,
+      "error": null,
+      "result": null,
+      "tools": [
+        "read",
+        "edit"
+      ],
+      "swarmRole": "worker",
+      "workflowPhase": "implement"
+    }
+  }
+}

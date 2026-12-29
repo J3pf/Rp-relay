@@ -3,9 +3,10 @@
 Este documento es **el contrato**. Plugin, relay y app se implementan contra él. Cualquier cambio requiere subir
 `v` o añadir campos opcionales (nunca cambiar el significado de uno existente).
 
-Implementación canónica de los esquemas: `rp-relay/packages/protocol` (TypeBox), publicado como
-`@j3pf/rp-protocol`. La app Android replica los tipos en Kotlin y se valida contra los **fixtures JSON**
-de `rp-relay/packages/protocol/fixtures/*.json` (tests de contrato en los tres repos).
+Implementación canónica de los esquemas: `Rp-relay/packages/protocol` (TypeBox, paquete de workspace
+`@j3pf/rp-protocol`, empaquetado dentro de `@j3pf/rp-relay` — no publicado en npm). La app móvil
+Compose Multiplatform (Android e iOS) replica los tipos en Kotlin y se valida contra los **fixtures JSON**
+de `Rp-relay/packages/protocol/fixtures/*.json` (tests de contrato en los tres repos).
 
 > Cifrado de extremo a extremo y modo directo: [PROTOCOLO-V2.md](PROTOCOLO-V2.md). Es una enmienda
 > aditiva: todo lo nuevo es opcional, se activa con la capacidad `enc1` y no cambia ningún campo v1.
@@ -39,7 +40,7 @@ de `rp-relay/packages/protocol/fixtures/*.json` (tests de contrato en los tres r
 ```
 Errores: `{ "v":1, "t":"error", "re":"<id>", "d": { "code":"…", "message":"…" } }`.
 Códigos: `bad_request`, `unauthorized`, `not_found`, `conflict` (p. ej. prompt ya resuelto), `agent_offline`,
-`too_large`, `rate_limited`, `internal`.
+`agent_timeout`, `agent_close_unsupported`, `host_offline`, `timeout`, `too_large`, `rate_limited`, `internal`.
 
 ## 3. Identificadores
 
@@ -58,27 +59,31 @@ Códigos: `bad_request`, `unauthorized`, `not_found`, `conflict` (p. ej. prompt 
 
 ### `agent.hello` (primer mensaje obligatorio, espera `agent.welcome`)
 ```jsonc
-{ "agentId":"…", "kind":"pi", "instance":"…", "epoch":"…",   // kind: tipo de agente (hoy sólo "pi"; extensible)
+{ "agentId":"…", "kind":"pi", "instance":"…", "epoch":"…",   // kind: tipo de agente ("pi" | "agy" | "claude" | "codex" | "opencode" | extensible)
   "pi": { "version":"1.2.0", "mode":"tui" },        // ctx.mode
   "plugin": { "version":"0.1.0", "features":["mirror_ui","adapters:gentle-ask","gate","rp_ask_user","attachments","deliver_terminal","comm"] },
   "session": { "id":"…", "file":"/home/u/.pi/agent/sessions/…jsonl", "name":"refactor auth" },
   "host": { "hostname":"devbox", "user":"jorge", "pid":4242, "os":"linux" },
-  "launcher":"gentle-shell",                         // pi | gentle-shell
+  "launcher":"gentle-shell",                         // pi | gentle-shell | agy | …
   "herdr": { "paneId":"p3", "tabId":"t1", "workspaceId":"w2", "session":null },   // null si no corre en herdr
-  "gentle": { "version":"4.1.0", "mode":"normal" },  // null si gentle-pi no está; mode: normal|auto|yolo|unknown
+  "gentle": { "version":"4.1.0", "mode":"normal" },  // null si gentle-pi no está; mode: normal|auto|yolo|super-yolo|unknown
   "transport":"ws",                                  // ws | longpoll
   "redacted": false,                                 // true → no se envían message_*/resultados
   "cwd":"/home/jorge/proyectos/api", "spawnId": null,   // RP_SPAWN_ID si lo lanzó rp-host
   "git": { "branch":"main", "dirty":true },
   "model": { "provider":"anthropic", "id":"…" }, "thinking":"medium",
   "status":"idle",                                   // idle | working | waiting_input | compacting | error | done
-  "openPrompts":[ /* prompts abiertos de esta instancia, ver prompt.open */ ] }
+  "lastError": null,                                 // opcional: string (≤140 chars) | null
+  "subagents": [ /* opcional: hasta 20 AgentSubagentSummary */ ],
+  "openPrompts":[ /* prompts abiertos de esta instancia, ver prompt.open */ ],
+  "caps": ["enc1"] }                                 // opcional: capacidades anunciadas (PROTOCOLO-V2 §6)
 ```
 ### `agent.snapshot` (tras `welcome`, y cuando el relay lo pide con `agent.resync`)
 Historial de la rama activa (últimas **200** entradas de `getBranch()`), ya normalizado:
 ```jsonc
-{ "epoch":"…", "seq": 57, "entries":[ Entry… ], "truncated": true, "lastActivityAt": 1760342400000 }
+{ "epoch":"…", "seq": 57, "entries":[ Entry… ], "truncated": true, "historyBefore": "off:4096:eid-123", "lastActivityAt": 1760342400000 }
 ```
+`historyBefore` (opcional, `string (1..256) | null`): cursor opaco que habilita la paginación pre-compactación vía `agent.history.earlier`.
 `Entry` = `{ "eid": "<entryId de Pi>", "kind": "user"|"assistant"|"tool_result"|"bash"|"custom"|"compaction"|"branch_summary"|"model_change",
 "at": epochMs, "msg": { …mensaje de Pi tal cual (AgentMessage), con imágenes reemplazadas por {type:"image_ref",mimeType,bytes,blobId?,filename?,width?,height?,sha256?} } }`.
 
@@ -103,6 +108,7 @@ Tipos de `e` reenviados (forma idéntica a la de `docs/json.md` de Pi, con las r
 | `todo_update` | sí (lista de tareas del agente) | sí |
 | `subagent_update` | sí (métrica y estado de subagente) | sí |
 | `comm` | comunicación intercom/orchestrator entre agentes; persistido, deduplicado y upsert | sí |
+| `error` | error reportado por el agente (actualiza `AgentSummary.lastError` salvo `redacted`) | sí |
 | `ui_prompt_start/end` con `kind:"custom"|"editor"` | sí, como `{type:"terminal_wait", kind, title, active:bool}` | no |
 
 ### Evento de comunicación `comm`
@@ -143,7 +149,16 @@ Tipos de `e` reenviados (forma idéntica a la de `docs/json.md` de Pi, con las r
   "kind":"confirm" | "select" | "input" | "questionnaire",
   "category":"permission" | "question" | "dialog",   // gate propio | ask_user | espejo de otra extensión
   "title":"⚠ Comando peligroso",
-  "message":"rm -rf build/",                          // opcional, texto plano
+  "message":"rm -rf build/",                          // opcional, texto plano (o SealedText en v2)
+  "context": {                                        // opcional/nullable (PromptContext); cada campo admite SealedText en v2
+    "happening": "El agente quiere borrar build/",
+    "done": "Compilación previa terminada",
+    "risk": "Elimina artefactos locales no versionados",
+    "recommendation": "Permitir si no necesitas la caché",
+    "ifUnanswered": "La tarea queda pausada"
+  },
+  "sealedFor": null,                                  // opcional (v2): deviceId destinatario del contenido sellado
+  "sealedViews": [ /* opcional (v2, ≤64): vistas PromptSealedView por dispositivo; el relay la proyecta y elimina */ ],
   "options":[ {"id":"0","label":"Permitir"}, {"id":"1","label":"Permitir siempre (sesión)"}, {"id":"2","label":"Denegar"} ],
   "allowFreeText": false, "placeholder": null,
   "questions": null,  // sólo kind=questionnaire: [{ "question", "header", "multiSelect":false, "allowFreeText":false,
@@ -151,7 +166,8 @@ Tipos de `e` reenviados (forma idéntica a la de `docs/json.md` de Pi, con las r
   "source": { "extension":"gentle-pi", "tool":"ask_user_question", "subagent": false },  // informativo
   "tool": { "name":"bash", "args": { "command":"rm -rf build/" } },  // sólo category=permission
   "danger": "high",                                   // low | medium | high → prioridad de notificación
-  "expiresAt": null }                                  // epoch ms o null (sin límite)
+  "expiresAt": null,                                  // epoch ms o null (sin límite)
+  "push": [ /* opcional (v2, ≤64): [{ deviceId, body: Sealed }] cuerpos de push pre-sellados por dispositivo */ ] }
 ```
 ### `prompt.resolved` — `{ "promptId":"…", "by":"local"|"remote"|"timeout"|"cancelled", "answer": Answer|null }`
 ### `prompt.ack` — `{ "promptId":"…", "accepted": true }` (respuesta a `prompt.answer`; `false` si ya estaba resuelto/no existe)
@@ -160,23 +176,23 @@ Tipos de `e` reenviados (forma idéntica a la de `docs/json.md` de Pi, con las r
 El plugin lo envía justo antes de cerrar el socket de un agente puenteado cuyo panel se cerró en el escritorio. El relay **archiva** el agente (desaparece de lista, mesh y push, pero conserva su historial) y publica `agents.update` con el `agentId` en `remove`. Sólo `pane_closed` produce archivo: la pérdida del socket por red o caída del proceso **no** archiva, sólo marca el agente como offline, como siempre. Un `agent.hello` posterior con el mismo `agentId` vuelve a hacerlo visible (sesión reanudada por herdr o `pi --continue`).
 
 La ubicación herdr llega en `agent.hello.herdr = { paneId, tabId?, workspaceId? }` (nullable); se considera que hay panel sólo si `paneId` es una cadena no vacía.
-### `user.message.ack` — `{ "clientMsgId":"…", "disposition":"sent"|"queued_steer"|"queued_followup"|"typed"|"typed_after_dialog"|"command"|"duplicate"|"rejected", "method":"api"|"interactive"|"herdr", "error":null|"agent_blocked"|"herdr_unavailable"|"interactive_unavailable" }`
+### `user.message.ack` — `{ "clientMsgId":"…", "disposition":"sent"|"queued_steer"|"queued_followup"|"typed"|"typed_after_dialog"|"command"|"duplicate"|"rejected", "method":"api"|"interactive"|"herdr", "error":null|"agent_blocked"|"herdr_unavailable"|"interactive_unavailable"|"e2e_unseal_failed" }`
 
 ## 5. Relay → Plugin
 
 | Tipo | Cuerpo |
 |---|---|
-| `agent.welcome` | `{ "serverTime":…, "lastSeq":56 | null, "pendingAnswers":[prompt.answer…], "relayId"?, "devices"?:[{deviceId,pubkey,caps?}] }` (si `lastSeq` del mismo `epoch` < actual, el plugin no necesita reenviar; el snapshot se manda siempre) |
+| `agent.welcome` | `{ "serverTime":…, "lastSeq":56 | null, "pendingAnswers":[prompt.answer…], "relayId"?, "caps"?, "devices"?:[{deviceId,pubkey,caps?}] }` (si `lastSeq` del mismo `epoch` < actual, el plugin no necesita reenviar; el snapshot se manda siempre) |
 | `agent.devices.update` | `{ "devices":[{ "deviceId":"…", "pubkey":"…", "caps":["enc1"] }] }` (actualización en vivo del directorio E2E, máx. 64 entradas por recencia) |
 | `agent.resync` | `{}` → el plugin envía `agent.snapshot` |
 | `user.message` | `{ "clientMsgId":"…", "deviceId":"…", "text":"…", "attachments":[{"blobId","name","mime","size"}], "delivery":"auto"|"steer"|"followUp", "method":"auto"|"api"|"interactive"|"herdr", "asCommand": false }` (`interactive` = el plugin lo teclea dentro del proceso de Pi → `source:"interactive"`; `herdr` = vía `herdr agent prompt`; `api` = `sendUserMessage`; `auto` = interactive si gentle está en AUTO, si no api — ver RESILIENCIA §2; `asCommand` = texto `/…` ejecutado como comando). `clientMsgId` es clave de idempotencia (el relay y el plugin descartan repetidos) |
-| `agent.control` | `{ "reqId":"…", "deviceId":"…", "action":"get_state"|"set_permission_mode"|"set_review_mode"|"cancel_subagent"|"apply_profile"|"clear_profile"|"get_profile_editor"|"save_profile"|"list_sessions"|"switch_session"|"list_jobs"|"get_job_output"|"cancel_job"|"get_changes"|"get_change_diff"|"get_subagent_thread"|"get_background_subagents"|"set_background_subagents"|"get_update_status"|"list_models"|"set_model"|"get_queue"|"edit_queued"|"send_queued_now"|"set_effort"|"set_thinking"|"set_agy_mode"|"rename_session"|"compact_conversations", "profileDraft"?, "profileBase"?, ... }` → el plugin responde `agent.control.result` (con `desktopRpcAvailable?`, `profileEditor?`, `profileSave?`, `jobs?`, `jobOutput?`, `changes?`, `changeDiff?`, `subagentThread?`, `backgroundSubagents?`, `updateStatus?`, `models?` [incl. `reasoning?` y `thinkingLevelMap?`], `queue?`; `save_profile` nunca reenvía `confirmation`) |
+| `agent.control` | `{ "reqId":"…", "deviceId":"…", "action":"get_state"|"set_permission_mode"|"set_review_mode"|"cancel_subagent"|"apply_profile"|"clear_profile"|"get_profile_editor"|"save_profile"|"list_sessions"|"switch_session"|"list_jobs"|"get_job_output"|"cancel_job"|"get_changes"|"get_change_diff"|"get_subagent_thread"|"get_background_subagents"|"set_background_subagents"|"get_update_status"|"list_models"|"set_model"|"get_queue"|"edit_queued"|"send_queued_now"|"set_effort"|"set_thinking"|"set_agy_mode"|"rename_session"|"compact_conversations", "mode"?: "normal"|"auto"|"yolo"|"super-yolo", "profileDraft"?, "profileBase"?, "effort"?: "none"|"low"|"medium"|"high"|"xhigh"|"max", "agyMode"?: "default"|"accept-edits"|"auto"|"plan", "name"?, "conversationIds"?, ... }` → el plugin responde `agent.control.result` (con `desktopRpcAvailable?`, `permissions?`, `review?`, `subagents?`, `cancelled?`, `profiles?`, `profileResult?`, `profileEditor?`, `profileSave?`, `sessions?`, `jobs?`, `jobOutput?`, `changes?`, `changeDiff?`, `subagentThread?`, `backgroundSubagents?`, `updateStatus?`, `models?` [incl. `reasoning?` y `thinkingLevelMap?`], `queue?`, `agy?: AgyControlState` `{ available, effort?, availableEfforts?, showThinking?, mode?, conversationId?, conversationTitle?, acpBacked?, serverAvailable? }`; `save_profile` nunca reenvía `confirmation`) |
 | `agent.history.earlier` | `{ "reqId":"…", "deviceId"?, "beforeCursor":"…", "limit"?: 1..200 }` → el plugin responde `agent.history.earlier.result { reqId, entries, historyBefore?, hasMore, error? }` (capado por el relay a `≤ 200` entradas y `≤ 180 KB`) |
 | `agent.abort` | `{}` → `ctx.abort()` |
 | `prompt.answer` | `{ "promptId":"…", "answer": Answer, "deviceId":"…" }` |
 | `prompt.cancel` | `{ "promptId":"…" }` (expirado por el relay) |
 
-`Answer` = `{ "optionIds":["0"] }` | `{ "confirmed":true }` | `{ "text":"…" }` | `{ "cancelled":true }` |
+`Answer` = `{ "optionIds":["0"], "text"?: "…" }` (`text` opcional, admite `SealedText` en v2) | `{ "confirmed":true }` | `{ "text":"…" }` | `{ "cancelled":true }` |
 `{ "answers":[ { "questionIndex":0, "optionIds":["1"] } | { "questionIndex":1, "text":"…" } ] }` (questionnaire; varias `optionIds` si `multiSelect`).
 
 ## 6. App ⇄ Relay (`/ws/app`)
@@ -185,7 +201,7 @@ App → Relay:
 
 | Tipo | Cuerpo | Respuesta |
 |---|---|---|
-| `app.hello` | `{ "deviceId", "app":{"version"}, "subscriptions":"all" }` | `app.welcome { machines:[MachineSummary], agents:[AgentSummary], openPrompts:[Prompt] }` |
+| `app.hello` | `{ "deviceId", "app":{"version"}, "subscriptions":"all", "caps"?:["enc1"] }` | `app.welcome { machines:[MachineSummary], agents:[AgentSummary], openPrompts:[Prompt], relayId?, relayName?, serverTime?, caps? }` |
 | `app.state` | `{ "screenOn": true \| false }` (opcional, compatible hacia atrás; por defecto `true`. En `mode=direct`, con `screenOn: false` se suprimen actualizaciones cosméticas de progreso (`activeTask`/`lastMessagePreview`) manteniendo las transiciones críticas inmediatas; al pasar de `false` a `true` el relay envía de inmediato un `agents.update` fresco de los agentes activos) | — |
 | `agent.subscribe` | `{ "agentId", "sinceSeq": 120 \| null, "epoch": "…" \| null, "limit"?: 1..5000 }` | `agent.history { agentId, epoch, entries:[…], events:[…], liveFromSeq, hasMoreOlder?, oldestSeq?, oldestEntryIndex?, hasEarlierHistory?, historyBefore? }` y luego eventos en vivo |
 | `agent.history.older` | `{ "agentId", "epoch"?: "…" \| null, "beforeSeq"?: 1..N \| null, "beforeEntryIndex"?: 0..N \| null, "beforeCursor"?: "…" \| null, "limit"?: 1..200 }` | `agent.history.page { agentId, epoch, entries:[…], events:[…], hasMoreOlder, oldestSeq?, oldestEntryIndex?, hasEarlierHistory?, historyBefore? }` (`hasMoreOlder` nunca es `true` en `oldestEntryIndex: 0`; `beforeCursor` reenvía `agent.history.earlier` al agente online o devuelve página vacía si está offline) |
@@ -193,7 +209,7 @@ App → Relay:
 | `user.message` | igual que §5 + `agentId` | `user.message.ack` (reenviado del plugin) o `error agent_offline` |
 | `agent.control` | `{ "agentId", "action", "mode"?, "enabled"?, "scope"?, "taskId"?, "profile"?, "profileMode"?, "profileDraft"?, "profileBase"?, "confirmation"?, "sessionScope"?, "sessionId"?, "jobId"?, "rootId"?, "filePath"?, "sinceVersion"?, "policy"?, "provider"?, "modelId"?, "queueKind"?, "queueIndex"?, "effort"?, "agyMode"?, "name"?, "conversationIds"? }` (rechazado en `mode=direct`) | `agent.control.result` o `error` |
 | `agent.abort` | `{ "agentId" }` | `ack` |
-| `prompt.answer` | `{ "promptId", "answer" }` | `prompt.answer.result { ok, reason? }` (`reason`: `already_resolved` / `agent_offline_queued`) |
+| `prompt.answer` | `{ "promptId", "answer" }` | `prompt.answer.result { ok, reason? }` (`reason`: `already_resolved` / `agent_offline_queued` / `not_found`); si el dispositivo no está autorizado para un prompt sellado, en WS devuelve sobre `error` con `code:"unauthorized"` y `reason:"forbidden"` (por HTTP `POST /v1/prompts/{id}/answer` devuelve `403 { ok:false, reason:"forbidden", error:{…} }`) |
 | `agent.forget` | `{ "agentId" }` (archiva un agente offline: sale de la lista y conserva su historial) | `ack` |
 | `agent.close` | `{ "agentId" }` — cierra el panel de herdr del agente desde la app | `ack` (el `remove` llega por `agents.update`) también cuando el panel ya no existía (`pane_not_found`), porque el estado deseado ya se cumple; o `error agent_close_unsupported` si el agente no corre en herdr; `host_offline`/`timeout` si el host no responde o falla; `conflict` con `reason:"herdr_close_failed"` solo si herdr rechazó el cierre |
 | `agent.archived` | `{ "machineId":"…"\|null, "before":epochMs\|null, "limit":1–100 }` (por defecto 50) | `agent.archived.list { agents:[ArchivedAgentSummary], nextBefore }` |
@@ -204,7 +220,7 @@ App → Relay:
 Relay → App: `machines.update { upsert:[MachineSummary], remove:[machineId] }`, `agents.update { upsert:[AgentSummary], remove:[agentId] }`, `agent.event { agentId, epoch, seq, e }`,
 `prompt.opened { Prompt }`, `prompt.resolved { promptId, by, answer, byDeviceId? }`, `terminal_wait {agentId,…}`, `mesh.snapshot { machineId, generatedAt, groups, nodes, edges }`, `mesh.update` (actualización del snapshot), `mesh.comm { comm }` (comunicación normalizada en vivo).
 
-`AgentSummary` = `{ agentId, machineId, machineName, machineContext, machineColor, sessionName, cwd, gitBranch, model, status, online, lastSeenAt, openPromptCount, lastMessagePreview (≤140 chars), launcher, herdr, gentleMode, redacted, spawnedByHost, kind?, activeTask?, contextTokens?, contextWindow?, contextPercent?, devPorts?: [{ port, label? }], progress?: 0–100 | null, lastError?: string (≤140 chars) | null, lastSeq?: integer | null, lastDoneSeq?: integer | null, subagentSummaries?: [{ taskId, agent, label?, status, startedAt?, endedAt? }] (≤5) }`. Cuando el agente publica `rp:ports` en `agent.statuses` (formato `"5173:vite,3000:node"`) y no está redactado ni offline, el relay expone `devPorts` (máx. 16 puertos TCP `1–65535`). Cuando el agente publica `rp:progress` en `agent.statuses` (entero decimal `"0"`–`"100"`, p. ej. desde OSC 7501) y está online, el relay expone `progress` (`0–100`, seguro incluso bajo `redacted`). `lastError` se rellena con `status="error"` o evento `"error"`, se limpia al iniciar un turno y se omite siempre si `redacted === true`. `lastDoneSeq` registra el último `seq` de finalización no abortada y se reinicia en cambio de `epoch`. `subagentSummaries` se mantiene de forma proactiva sin requerir `mesh.subscribe` y omite `label` cuando `redacted === true`. Nunca se incluye `openPromptPreview` en claro sobre `AgentSummary`.
+`AgentSummary` = `{ agentId, machineId, machineName, machineContext, machineColor, sessionName, cwd, gitBranch, model, status, online, lastSeenAt, openPromptCount, lastMessagePreview (≤140 chars), launcher, herdr, gentleMode, redacted, spawnedByHost, kind?, activeTask?, contextTokens?, contextWindow?, contextPercent?, devPorts?: [{ port, label? }], progress?: 0–100 | null, lastError?: string (≤140 chars) | null, lastSeq?: integer | null, lastDoneSeq?: integer | null, subagentSummaries?: [{ taskId, agent, label?, status, startedAt?, endedAt? }] (≤5), caps?: string[] }`. Cuando el agente publica `rp:ports` en `agent.statuses` (formato `"5173:vite,3000:node"`) y no está redactado ni offline, el relay expone `devPorts` (máx. 16 puertos TCP `1–65535`). Cuando el agente publica `rp:progress` en `agent.statuses` (entero decimal `"0"`–`"100"`, p. ej. desde OSC 7501) y está online, el relay expone `progress` (`0–100`, seguro incluso bajo `redacted`). `lastError` se rellena con `status="error"` o evento `"error"`, se limpia al iniciar un turno y se omite siempre si `redacted === true`. `lastDoneSeq` registra el último `seq` de finalización no abortada y se reinicia en cambio de `epoch`. `subagentSummaries` se mantiene de forma proactiva sin requerir `mesh.subscribe` y omite `label` cuando `redacted === true`. `caps` se emite mientras el agente está online y anunció `caps` en `agent.hello` (ver PROTOCOLO-V2 §6). Nunca se incluye `openPromptPreview` en claro sobre `AgentSummary`.
 
 `ArchivedAgentSummary` = `{ agentId, machineId, machineName, sessionName, cwd, archivedAt, lastSeenAt, lastMessagePreview (≤140 chars), messageCount }`. Se ordena por `archivedAt` descendente; los filtros de `machineId` y máquinas no revocadas se aplican en la consulta SQL. `nextBefore` es el `archivedAt` de la última fila devuelta **cuando existen más filas anteriores** (cursor exclusivo para la petición siguiente) y `null` al alcanzar el final.
 
@@ -216,7 +232,7 @@ Archivar oculta el agente sin destruir nada: se excluye de `app.welcome`, `agent
 
 Una respuesta enviada mientras el agente está desconectado queda en estado `answered` y se entrega cuando reconecte, pero el relay retira de inmediato la notificación del resto de dispositivos (`k:"cancel"`): una respuesta encolada no debe dejar notificaciones vivas hasta la entrega diferida.
 
-`MachineSummary` (en `app.welcome.machines` y `machines.update`) = `{ machineId, name, context:"personal"|"work"|string, color:"#RRGGBB", icon, online, agentCount, openPromptCount, hostOnline, relayId?, quotas?: MachineQuota[] }`.
+`MachineSummary` (en `app.welcome.machines` y `machines.update`) = `{ machineId, name, context:"personal"|"work"|string, color:"#RRGGBB", icon, online, agentCount, openPromptCount, hostOnline, relayId?, quotas?: MachineQuota[], pubkey?, caps? }`.
 
 ### Topología y comunicaciones del mesh
 
@@ -281,7 +297,9 @@ Una respuesta enviada mientras el agente está desconectado queda en estado `ans
           "cost": 0.015,                       // opcional: number | null
           "error": null,                       // opcional: string | null
           "result": null,                      // opcional: cualquier valor | null
-          "tools": ["read", "bash"]           // opcional: string[] | null
+          "tools": ["read", "bash"],          // opcional: string[] | null
+          "swarmRole": "worker",              // opcional: string | null (también en subagent_update)
+          "workflowPhase": "implement"        // opcional: string | null (también en subagent_update)
         }
       ],
       "lastCommAt": 1760342400000,             // number | null; epoch ms
@@ -533,11 +551,11 @@ por defecto). La clave `.p8` no se distribuye con el relay.
 
 | Dirección | Tipo | Cuerpo |
 |---|---|---|
-| host → relay | `host.hello` | `{ machineId, hostname, roots:["/home/u/proyectos"], backends:{ herdr:"0.9.3"|null, rex:"0.1.0-preview.25"|null, tmux:"3.4"|null, wt:true|false, console:true|false }, defaultBackend:"herdr", launchers:["gentle-shell","pi"], defaultLauncher:"gentle-shell", quotas?: MachineQuota[] }` |
+| host → relay | `host.hello` | `{ machineId, hostname, roots:["/home/u/proyectos"], backends:{ herdr:"0.9.3"|null, rex:"0.1.0-preview.25"|null, tmux:"3.4"|null, wt:true|false, console:true|false, acp:"1.6.4"|null }, defaultBackend:"herdr", launchers:["gentle-shell","pi","agy"], defaultLauncher:"gentle-shell", quotas?: MachineQuota[] }` |
 | host → relay | `host.quotas` | `{ quotas: MachineQuota[] }` — cada `MachineQuota` admite telemetría opcional (`recommended?: boolean`, `recommendedReason?: string\|null`, `resetCredits?: number\|null`, `staleAgeSec?: number\|null`, `incident?: string\|null`, `provenance?: "live-api"\|"cli-usage"\|"statusline"\|"sticky-cache"\|null`, `spend?: { used: number, limit?: number\|null, currency?: string\|null }\|null`) y cada `QuotaWindow` admite `sparkline?: string\|null`, `burnPctPerHour?: number\|null`, `paceStatus?: "reserve"\|"on-pace"\|"deficit"\|null`, `runsOutInSec?: number\|null` y `unlimited?: boolean` |
 | app → relay → host | `host.list_dirs` | `{ machineId, path }` → `host.dirs { path, dirs:[nombre…], workspaces?:[{name,path,active?,tabs?,source?}] }` (sólo dentro de `roots`) |
 | app → relay → host | `host.herdr_layout` | `{ machineId }` → `host.herdr_layout.result { workspaces:[{id,label,cwd,tabs:[{id,label,panes:[{id,agent?}]}]}] }` |
-| app → relay → host | `host.spawn` | `{ machineId, cwd, name?, launcher?, backend?: "herdr"|"rex"|"tmux"|"wt"|"console", herdrTarget?: {type:"workspace"} | {type:"tab", workspaceId} | {type:"split", paneId, direction:"right"|"down"}, initialPrompt?, sessionId?, continueLast?, worktree?: { branch, baseRef? } }` → `host.spawned { spawnId, backend, herdr:{workspaceId,paneId}|null, tmuxSession|null, rex?:{sessionId,windowId?,blockId}|null, worktreePath?:string|null, worktreeBranch?:string|null }` o `error` |
+| app → relay → host | `host.spawn` | `{ machineId, cwd, name?, launcher?, backend?: "herdr"|"rex"|"tmux"|"wt"|"console"|"acp", herdrTarget?: {type:"workspace"} | {type:"tab", workspaceId} | {type:"split", paneId, direction:"right"|"down"}, initialPrompt?, sessionId?, continueLast?, worktree?: { branch, baseRef? }, model?, effort?: "none"|"low"|"medium"|"high"|"xhigh"|"max", mode?: "default"|"accept-edits"|"auto"|"plan", sandbox?, agent?, addDirs?: string[] (≤16), resumeConversationId? }` → `host.spawned { spawnId, backend, herdr:{workspaceId,paneId}|null, tmuxSession|null, rex?:{sessionId,windowId?,blockId}|null, worktreePath?:string|null, worktreeBranch?:string|null }` o `error` |
 | app → relay → host | `host.kill` | `{ machineId, spawnId }` (sólo agentes creados por el host) |
 | relay → host | `host.herdr_close` | `{ machineId, paneId }` — lo origina `agent.close` de la app cuando el agente tiene `herdr.paneId` → `host.herdr_closed { paneId, ok, error?:string\|null }`. El relay archiva cuando `ok:true` y también cuando `ok:false` con `error:"pane_not_found"`, porque un panel que ya no existe deja el cierre en el estado deseado; con cualquier otro `error` del host, con el host desconectado o sin respuesta en `hostRequestTimeoutMs`, la app recibe el error tipado (`conflict` con `reason:"herdr_close_failed"`, `host_offline` o `timeout`) y **no** se archiva nada |
 | app → relay → host | `host.git_diff` | `{ machineId, cwd, path? }` → `host.git_diff.result { branch, files:[{path,status,additions,deletions,patch}], totalAdditions, totalDeletions }` |
@@ -552,7 +570,9 @@ por defecto). La clave `.p8` no se distribuye con el relay.
 | app → relay → host | `host.worktree.remove` | `{ machineId, path, force? }` → `host.worktree.remove.result { ok, path, branch?, dirty?, error? }` (elimina únicamente worktrees enlazados dentro de `.rp-worktrees/` bajo `roots`; rechaza cambios sin commitear salvo `force:true`) |
 | app → relay → host | `host.memory.query` | `{ machineId, cwd?, project?, allProjects?, query?, limit? }` → `host.memory.result { project, observations:[HostMemoryObservation], hasMore, error? }` (consulta observaciones Engram del host) |
 | app → relay → host | `host.gentle_sessions` | `{ machineId, action:"list"|"wake"|"hibernate"|"close"|"undo"|"details"|"get_close_asleep"|"set_close_asleep"|"hold"|"restart_if_idle", sessionId?, undoSeconds?, seconds? (0..604800), subagentId?, cwd?, resume? }` → `host.gentle_sessions.result { available, ok, action, sessions?:[HostGentleSessionItem] (incl. closed?, failed?, todo?, question?, subagents?), sessionId?, details?, closeAsleepSeconds?, capabilities?: { closeUndo?, closeAsleep?, holdsAsleep?, restartIfIdle? }, error? }` (puente stdio a `gentle-shell-server`) |
-| app → relay → host | `host.gentle_bots` | `{ machineId, action:"list"|"create"|"delete"|"list_assignments"|"submit_assignment"|"start_assignment"|"list_replies"|"append_reply"|"get_daily"|"set_daily", botId?, assignmentId?, name?, instructions?, cwd?, text?, enabled?, time?, days? }` → `host.gentle_bots.result { available, ok, action, bots?, bot?, assignments?, assignment?, replies?, daily?, error? }` (gestión de Private Bots en `gentle-shell-server`, confinado a `roots`) |
+| app → relay → host | `host.gentle_bots` | `{ machineId, action:"list"|"create"|"delete"|"list_assignments"|"submit_assignment"|"start_assignment"|"list_replies"|"append_reply"|"get_daily"|"set_daily", botId?, assignmentId?, name?, instructions?, cwd?, text?, workKey?, enabled?, time?, days? }` → `host.gentle_bots.result { available, ok, action, bots?, bot?, assignments?, assignment?, replies?, daily? (incl. workKey?, clockTime?), error? }` (gestión de Private Bots en `gentle-shell-server`, confinado a `roots`) |
+| app → relay → host | `host.agy_catalog` | `{ machineId, refresh? }` → `host.agy_catalog.result { available, models:[AgentModelInfo], agents:[string], conversations:[{id,title,status?,sizeLabel?,modifiedAt?}], acpAvailable?, serverRunning?, error? }` (catálogo AGY v1.6.4+: modelos, agentes, conversaciones y disponibilidad de ACP/servidor) |
+| app → relay → host | `host.agy_artifacts` | `{ machineId, conversationId }` → `host.agy_artifacts.result { available, conversationId, artifacts:[{name,path,size,mtimeMs,kind:"markdown"|"image"|"other"}], error? }` (artefactos AGY Brain confinados al directorio de la conversación) |
 | relay → app | `hosts.update` | `{ upsert:[{machineId, hostname, roots, backends?, defaultBackend?, launchers?, defaultLauncher?, online}], remove:[machineId] }` |
 
 `sessionId` (opcional): si se especifica, rp-host reanuda una sesión existente de Pi (`pi --session <sessionId>`) en lugar de iniciar una nueva.

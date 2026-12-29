@@ -1,0 +1,14 @@
+{
+  "v": 1,
+  "t": "agent.control",
+  "id": "01JA0000000000000000000414",
+  "ts": 1760342400000,
+  "d": {
+    "agentId": "01JA0000000000000000000001:sess-agy-1",
+    "action": "compact_conversations",
+    "conversationIds": [
+      "conv-001",
+      "conv-002"
+    ]
+  }
+}
