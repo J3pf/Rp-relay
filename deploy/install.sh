@@ -2,14 +2,14 @@
 # Instalador nativo de rp-relay para Ubuntu Server 22.04 / 24.04 (Opción A / A2).
 #
 #   sudo ./install.sh --public-url https://relay.midominio.com [--caddy] [--name "Servidor casa"]
-#                     [--version 0.14.0] [--from ./j3pf-rp-relay-0.14.0.tgz] [--port 8787]
+#                     [--version 0.15.0] [--from ./j3pf-rp-relay-0.15.0.tgz] [--port 8787]
 #
 # Es idempotente: se puede volver a ejecutar para actualizar. No toca config.json si ya existe.
 set -euo pipefail
 
 PUBLIC_URL=""
 NAME="Servidor casa"
-DEFAULT_VERSION="0.14.0"
+DEFAULT_VERSION="0.15.0"
 VERSION="${VERSION:-latest}"
 FROM=""
 PORT=8787

@@ -7,6 +7,23 @@ y el proyecto se adhiere a [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-29
+
+### Añadido
+- **Integración AGY v1.6.4+**: nuevos RPCs `host.agy_catalog` y `host.agy_artifacts`, soporte para el backend opcional `acp` en `HostBackends`, persistencia de eventos `"error"` en el historial, reenvío validado de controles AGY (`set_effort`, `set_thinking`, `set_agy_mode`, `rename_session`, `compact_conversations`), opciones de lanzamiento AGY y texto `overwrite` en `prompt.answer`.
+- **Triage móvil, historial pre-compactación y Gentle Shell v0.1.39+**:
+  - Migración SQLite `0011_agent_triage_metadata.sql` (`lastError`, `lastSeq`, `lastDoneSeq`) y rastreo eager de `subagentSummaries`.
+  - Soporte E2E `SealedText` para los 5 campos de `PromptContext`, más reenvío `agent.history.earlier` con tope de 180 KB y salvaguarda de 900 KB por entrada única.
+  - Acciones extendidas de `host.gentle_sessions` (`undo`, `details` sin despertar, `get_close_asleep`/`set_close_asleep`, `hold`, `restart_if_idle`), **Perfiles v2** (`get_profile_editor`/`save_profile`) en `agent.control` y soporte `unlimited` en ventanas de `piquota`.
+
+### Seguridad y Resiliencia (Auditoría 4R)
+- **Preview, Mesh y Blobs**: endurecimiento de CSRF/Service-Worker en el túnel de preview, límites de consultas para máquinas revocadas y cuotas de blobs.
+- **Push, Dominio y Transporte**: fan-out acotado en push, prevención de reintentos zombie en APNs con preservación de metadatos sellados, refuerzo de redacción/autorización de prompts/límites de historial, topes en WebSocket/LongPoll, fencing en shutdown/backups y serialización de migraciones.
+- **CI y Supply Chain**: SHAs fijados en workflows de GitHub Actions, digest fijado en Docker, verificación de checksums en `deploy/install.sh` y paridad de 254 fixtures de contrato.
+
+### Compatibilidad
+- **Migración SQLite `0011_agent_triage_metadata.sql`** (aditiva y automática al arrancar; `WIRE_VERSION = 1`).
+
 ## [0.14.0] - 2026-12-17
 
 ### Añadido
