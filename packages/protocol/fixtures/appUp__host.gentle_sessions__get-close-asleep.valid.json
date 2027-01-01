@@ -1,0 +1,10 @@
+{
+	"v": 1,
+	"t": "host.gentle_sessions",
+	"id": "01JA0000000000000000000G12",
+	"ts": 1760342400000,
+	"d": {
+		"machineId": "01JA0000000000000000000001",
+		"action": "get_close_asleep"
+	}
+}

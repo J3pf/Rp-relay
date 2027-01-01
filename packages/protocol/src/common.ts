@@ -80,17 +80,24 @@ export const Question = Type.Object({
 
 /** Respuesta a un prompt (PROTOCOLO §5). */
 export const Answer = Type.Union([
-	Type.Object({ optionIds: Type.Array(Type.String()), text: Type.Optional(SealedText) }),
+	Type.Object({
+		optionIds: Type.Array(Type.String({ maxLength: 256 }), { maxItems: 64 }),
+		text: Type.Optional(SealedText),
+	}),
 	Type.Object({ confirmed: Type.Boolean() }),
 	Type.Object({ text: SealedText }),
 	Type.Object({ cancelled: Type.Boolean() }),
 	Type.Object({
 		answers: Type.Array(
 			Type.Union([
-				Type.Object({ questionIndex: Type.Integer({ minimum: 0 }), optionIds: Type.Array(Type.String()) }),
+				Type.Object({
+					questionIndex: Type.Integer({ minimum: 0 }),
+					optionIds: Type.Array(Type.String({ maxLength: 256 }), { maxItems: 64 }),
+					text: Type.Optional(SealedText),
+				}),
 				Type.Object({ questionIndex: Type.Integer({ minimum: 0 }), text: SealedText }),
 			]),
-			{ minItems: 1 },
+			{ minItems: 1, maxItems: 16 },
 		),
 	}),
 ]);
@@ -192,9 +199,9 @@ export const PromptState = Type.Union([
 ]);
 export type PromptState = Static<typeof PromptState>;
 
-/** Prompt tal como lo ven las apps: `prompt.open` + estado y contexto de la PC. */
-export const Prompt = Type.Intersect([
-	PromptOpen,
+/** Prompt tal como lo ven las apps: `prompt.open` (sin `push` ni `sealedViews`) + estado y contexto de la PC. */
+const PromptPublicFields = Type.Composite([
+	Type.Omit(PromptOpen, ["push", "sealedViews"]),
 	Type.Object({
 		agentId: Id,
 		state: PromptState,
@@ -207,7 +214,12 @@ export const Prompt = Type.Intersect([
 		redacted: Type.Optional(Type.Boolean()),
 	}),
 ]);
-export type Prompt = Static<typeof Prompt>;
+export const Prompt = Type.Intersect([
+	PromptPublicFields,
+	Type.Not(Type.Object({ push: Type.Unknown() })),
+	Type.Not(Type.Object({ sealedViews: Type.Unknown() })),
+]);
+export type Prompt = Static<typeof PromptPublicFields>;
 
 /** Entrada normalizada del historial de Pi (PROTOCOLO §4, `agent.snapshot`). */
 export const Entry = Type.Object({

@@ -188,7 +188,7 @@ export class Summaries {
 			machines: Map<string, MachineRow | undefined>;
 			namesByMachine: Map<string, Map<string, string>>;
 		},
-	): Prompt {
+	): UnprojectedPrompt {
 		const { repos } = this.c();
 		const a = batch ? batch.agents.get(p.agent_id) : repos.agents.get(p.agent_id);
 		const m = a ? (batch ? batch.machines.get(a.machine_id) : repos.machines.get(a.machine_id)) : undefined;
@@ -202,7 +202,7 @@ export class Summaries {
 				batch.namesByMachine.set(a.machine_id, namesForMachine);
 			}
 		}
-		const prompt: Prompt = {
+		const prompt: UnprojectedPrompt = {
 			...cleanBody,
 			agentId: p.agent_id,
 			state: p.state,
@@ -304,7 +304,12 @@ export class Summaries {
 			const m = a ? batch.machines.get(a.machine_id) : undefined;
 			if (!a || !m || m.revoked_at !== null) continue;
 			const built = this.prompt(p, batch);
-			out.push(viewer ? projectPromptForViewer(built, viewer, { redacted: a.redacted === 1 }) : built);
+			if (viewer) {
+				out.push(projectPromptForViewer(built, viewer, { redacted: a.redacted === 1 }));
+			} else {
+				const { push: _push, sealedViews: _sealedViews, ...clean } = built;
+				out.push(clean);
+			}
 		}
 		return out;
 	}
@@ -360,9 +365,11 @@ export function withoutSealedContent<T extends SealablePromptLike>(p: T): T {
 	return redacted as T;
 }
 
+export type UnprojectedPrompt = Prompt & Pick<PromptOpen, "push" | "sealedViews">;
+
 /** Proyecta un prompt abierto para un dispositivo concreto: siempre quita `push[]` y `sealedViews[]`, y redacta sellados ajenos. */
 export function projectPromptForViewer(
-	prompt: Prompt,
+	prompt: UnprojectedPrompt,
 	viewer: { deviceId: string; enc1: boolean },
 	opts?: { redacted?: boolean },
 ): Prompt {

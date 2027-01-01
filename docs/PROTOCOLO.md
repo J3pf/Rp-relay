@@ -169,7 +169,7 @@ Tipos de `e` reenviados (forma idéntica a la de `docs/json.md` de Pi, con las r
   "expiresAt": null,                                  // epoch ms o null (sin límite)
   "push": [ /* opcional (v2, ≤64): [{ deviceId, body: Sealed }] cuerpos de push pre-sellados por dispositivo */ ] }
 ```
-### `prompt.resolved` — `{ "promptId":"…", "by":"local"|"remote"|"timeout"|"cancelled", "answer": Answer|null }`
+### `prompt.resolved` — `{ "promptId":"…", "by":"local"|"remote"|"timeout"|"cancelled", "answer": Answer|null, "byDeviceId"?: Id }`
 ### `prompt.ack` — `{ "promptId":"…", "accepted": true }` (respuesta a `prompt.answer`; `false` si ya estaba resuelto/no existe)
 ### `agent.closed` — `{ "reason": "pane_closed" }`
 
@@ -193,7 +193,7 @@ La ubicación herdr llega en `agent.hello.herdr = { paneId, tabId?, workspaceId?
 | `prompt.cancel` | `{ "promptId":"…" }` (expirado por el relay) |
 
 `Answer` = `{ "optionIds":["0"], "text"?: "…" }` (`text` opcional, admite `SealedText` en v2) | `{ "confirmed":true }` | `{ "text":"…" }` | `{ "cancelled":true }` |
-`{ "answers":[ { "questionIndex":0, "optionIds":["1"] } | { "questionIndex":1, "text":"…" } ] }` (questionnaire; varias `optionIds` si `multiSelect`).
+`{ "answers":[ { "questionIndex":0, "optionIds":["1"], "text"?: "…" } | { "questionIndex":1, "text":"…" } ] }` (questionnaire; varias `optionIds` si `multiSelect`, `text` opcional admite `SealedText` en v2).
 
 ## 6. App ⇄ Relay (`/ws/app`)
 
@@ -367,10 +367,10 @@ Semántica de topología, persistencia y conversación:
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
-| `POST` | `/v1/pair/device` | código | `{ code, name, fcmToken? }` → `{ deviceId, deviceToken, pushKey (base64 32 B), relayName }` |
-| `POST` | `/v1/pair/machine` | código | `{ code, hostname, name?, context? }` → `{ machineId, machineToken }` |
+| `POST` | `/v1/pair/device` | código | `{ code, name, fcmToken?, pubkey? }` → `{ deviceId, deviceToken, pushKey (base64 32 B), relayName, relayId? }` |
+| `POST` | `/v1/pair/machine` | código | `{ code, hostname, name?, context?, pubkey? }` → `{ machineId, machineToken, relayId? }` |
 | `POST` | `/v1/pair/codes` | device | crear código para emparejar una máquina desde la app → `{ code, expiresAt }` |
-| `PUT` | `/v1/devices/me/push` | device | `{ fcmToken?: string|null, platform?: "ios", apnsToken?: string|null, apnsEnvironment?: "sandbox"|"production", direct: boolean }` — canales de push activos del dispositivo (FCM/APNs opcionales; `direct` = servicio en primer plano con WS) |
+| `PUT` | `/v1/devices/me/push` | device | `{ fcmToken?: string|null, platform?: "android"|"ios", apnsToken?: string|null, apnsEnvironment?: "sandbox"|"production", direct: boolean }` — canales de push activos del dispositivo (FCM/APNs opcionales; `direct` = servicio en primer plano con WS) |
 | `POST` | `/v1/devices/me/push-test` | device | envía una notificación de prueba a este dispositivo |
 | `GET` | `/v1/devices` / `DELETE /v1/devices/{id}` | device | listar / revocar |
 | `GET` | `/v1/machines` / `DELETE /v1/machines/{id}` | device | listar / revocar |
@@ -434,7 +434,7 @@ Campos y comportamientos añadidos sin cambiar el significado de ninguno existen
   le ha enrutado.
 - **Relay ⇄ CLI:** `/admin/*` (token en `dataDir/admin.token`, sólo sin cabecera `X-Forwarded-For`) no forma parte del contrato.
 - **Fixtures:** `packages/protocol/fixtures/<canal>__<tipo>__<etiqueta>.(valid|invalid).json`, con los canales
-  `up`, `down`, `appUp`, `appDown`, `hostUp`, `hostDown` y `envelope`; `push-vector.json` es el vector de cifrado.
+  `up`, `down`, `appUp`, `appDown`, `hostUp`, `hostDown` y `envelope`; `push-vector.json` y `e2e-vector.json` son los vectores de cifrado.
 
 ### 7.3 Respuestas HTTP del mesh
 
@@ -511,7 +511,7 @@ Mensaje **data-only**, `android.priority = "high"` para `prompt` y `"normal"` pa
 
 ```jsonc
 // data (todos los valores string, límite FCM 4 KB)
-{ "v":"1", "k":"prompt"|"cancel"|"settled"|"error"|"terminal_wait",
+{ "v":"1", "k":"prompt"|"cancel"|"settled"|"error"|"terminal_wait"|"test",
   "n": "<base64 nonce 12B>", "c": "<base64 AES-256-GCM(JSON del cuerpo, key=pushKey del dispositivo, aad='rp1')>" }
 ```
 Cuerpo descifrado para `k=prompt`: `{ promptId, agentId, agentLabel, machineId, machineName, machineContext, kind, category, title, message (≤500 chars), options:[{id,label}] (≤3 para botones), allowFreeText, danger }`.

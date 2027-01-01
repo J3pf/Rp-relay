@@ -38,10 +38,21 @@ export function parseFrame(raw: string | Buffer | unknown, maxBytes = MAX_FRAME_
 			return { ok: false, reason: "json", message: "JSON inválido" };
 		}
 	} else {
+		let serialized: string | undefined;
+		try {
+			serialized = JSON.stringify(raw);
+		} catch {
+			return { ok: false, reason: "json", message: "JSON inválido" };
+		}
+		if (typeof serialized !== "string") {
+			return { ok: false, reason: "envelope", message: "sobre inválido" };
+		}
+		const size = Buffer.byteLength(serialized);
+		if (size > maxBytes) return { ok: false, reason: "too_large", message: `frame de ${size} B supera ${maxBytes} B` };
 		value = raw;
 	}
 	if (!envelopeCheck.Check(value)) {
-		const first = [...envelopeCheck.Errors(value)][0];
+		const first = envelopeCheck.Errors(value).First();
 		return {
 			ok: false,
 			reason: "envelope",
@@ -54,14 +65,15 @@ export function parseFrame(raw: string | Buffer | unknown, maxBytes = MAX_FRAME_
 const ENC = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** ULID mínimo (sin dependencias) para ids de mensajes de los clientes de referencia y tests. */
 export function newMessageId(now = Date.now()): string {
-	let t = now;
+	let t = Number.isFinite(now) ? Math.max(0, Math.trunc(now)) : 0;
 	let time = "";
 	for (let i = 0; i < 10; i++) {
 		time = ENC[t % 32] + time;
 		t = Math.floor(t / 32);
 	}
+	const randBytes = crypto.getRandomValues(new Uint8Array(16));
 	let rand = "";
-	for (let i = 0; i < 16; i++) rand += ENC[Math.floor(Math.random() * 32)];
+	for (let i = 0; i < 16; i++) rand += ENC[randBytes[i]! & 31];
 	return time + rand;
 }
 

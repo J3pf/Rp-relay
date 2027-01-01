@@ -1,0 +1,58 @@
+{
+	"v": 1,
+	"t": "prompt.open",
+	"id": "01JA0000000000000000000M15",
+	"ts": 1760342400000,
+	"d": {
+		"promptId": "01JA0000000000000000000P15",
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"kind": "questionnaire",
+		"category": "question",
+		"sealedFor": "01JA0000000000000000000D01",
+		"title": {
+			"s": 1,
+			"k": "AbCdEfGhIjKlMnOpQrStUv",
+			"n": "0123456789-_abcd",
+			"c": "ciphertext-title-quest-0123456789"
+		},
+		"message": null,
+		"questions": [
+			{
+				"question": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abce",
+					"c": "ciphertext-question-0123456789"
+				},
+				"header": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abcf",
+					"c": "ciphertext-header-0123456789"
+				},
+				"options": [
+					{
+						"id": "0",
+						"label": {
+							"s": 1,
+							"k": "AbCdEfGhIjKlMnOpQrStUv",
+							"n": "0123456789-_abc0",
+							"c": "ciphertext-qopt0-0123456789"
+						}
+					}
+				]
+			}
+		],
+		"push": [
+			{
+				"deviceId": "01JA0000000000000000000D01",
+				"body": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abc1",
+					"c": "ciphertext-push-body-0123456789"
+				}
+			}
+		]
+	}
+}

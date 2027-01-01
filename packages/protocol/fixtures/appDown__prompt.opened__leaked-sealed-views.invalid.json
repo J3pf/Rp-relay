@@ -1,0 +1,32 @@
+{
+	"v": 1,
+	"t": "prompt.opened",
+	"ts": 1760342400000,
+	"d": {
+		"promptId": "01JA0000000000000000000P92",
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"kind": "confirm",
+		"category": "permission",
+		"title": "Run command?",
+		"message": null,
+		"options": [],
+		"allowFreeText": false,
+		"sealedViews": [
+			{
+				"deviceId": "01JA0000000000000000000D01",
+				"title": {
+					"s": 1,
+					"k": "AbCdEfGhIjKlMnOpQrStUv",
+					"n": "0123456789-_abcd",
+					"c": "ciphertext-leaked-view-0123456789"
+				}
+			}
+		],
+		"state": "open",
+		"createdAt": 1760342400000,
+		"machineId": "01JA0000000000000000000001",
+		"machineName": "Devbox",
+		"machineContext": "personal",
+		"agentLabel": "sess-1"
+	}
+}

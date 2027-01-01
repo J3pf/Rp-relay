@@ -1,0 +1,17 @@
+{
+	"v": 1,
+	"t": "agent.history",
+	"ts": 1760342400000,
+	"d": {
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"epoch": "01JA0000000000000000000E01",
+		"entries": [],
+		"events": [],
+		"liveFromSeq": 0,
+		"totalEntries": 0,
+		"oldestEntryIndex": 0,
+		"hasMoreOlder": false,
+		"hasEarlierHistory": true,
+		"historyBefore": "off:4096:e-42"
+	}
+}

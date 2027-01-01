@@ -262,7 +262,9 @@ function checker(channel: Channel, t: string): Checker | undefined {
 	const key = `${channel}\u0000${t}`;
 	let c = compiled.get(key);
 	if (!c) {
-		const schema = SCHEMAS[channel][t];
+		const table = SCHEMAS[channel];
+		if (!Object.hasOwn(table, t)) return undefined;
+		const schema = table[t];
 		if (!schema) return undefined;
 		c = TypeCompiler.Compile(schema);
 		compiled.set(key, c);
@@ -278,7 +280,7 @@ export function validateMessage(channel: Channel, env: Envelope): ValidationResu
 	if (!c) return { ok: false, unknown: true, message: `tipo desconocido: ${env.t}` };
 	const body = env.d === undefined ? {} : env.d;
 	if (c.Check(body)) return { ok: true };
-	const first = [...c.Errors(body)][0];
+	const first = c.Errors(body).First();
 	return { ok: false, unknown: false, message: first ? `${first.path || "/"}: ${first.message}` : "cuerpo inválido" };
 }
 
@@ -292,7 +294,7 @@ export function validateSchema(schema: TSchema, value: unknown): ValidationResul
 		schemaCompiled.set(schema, c);
 	}
 	if (c.Check(value)) return { ok: true };
-	const first = [...c.Errors(value)][0];
+	const first = c.Errors(value).First();
 	return { ok: false, unknown: false, message: first ? `${first.path || "/"}: ${first.message}` : "valor inválido" };
 }
 

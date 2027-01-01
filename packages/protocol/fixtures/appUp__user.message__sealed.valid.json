@@ -1,0 +1,16 @@
+{
+	"v": 1,
+	"t": "user.message",
+	"id": "01JA0000000000000000000U15",
+	"ts": 1760342400000,
+	"d": {
+		"agentId": "01JA0000000000000000000001:sess-1",
+		"clientMsgId": "01JA0000000000000000000C15",
+		"text": {
+			"s": 1,
+			"k": "AbCdEfGhIjKlMnOpQrStUv",
+			"n": "0123456789-_abcd",
+			"c": "ciphertext-user-message-0123456789"
+		}
+	}
+}

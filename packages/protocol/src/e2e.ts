@@ -21,7 +21,7 @@ export const Sealed = Type.Object({
 	s: Type.Literal(1),
 	k: KeyId,
 	n: Type.String({ pattern: "^[A-Za-z0-9_-]{16}$" }),
-	c: Type.String({ minLength: 16 }),
+	c: Type.String({ pattern: "^[A-Za-z0-9_-]{22,}$", maxLength: 1_048_576 }),
 });
 export type Sealed = Static<typeof Sealed>;
 
@@ -40,10 +40,14 @@ export const CAP_ENC = "enc1";
 /** `info` fija de la derivación; cambiarla invalida todas las claves existentes. */
 const HKDF_INFO = "rp-e2e-v1";
 
+const B64URL_RE = /^[A-Za-z0-9_-]*$/;
+const HAS_SEALED_MAX_DEPTH = 32;
+
 export function isSealed(value: unknown): value is Sealed {
 	return (
 		typeof value === "object" &&
 		value !== null &&
+		!Array.isArray(value) &&
 		(value as { s?: unknown }).s === 1 &&
 		typeof (value as { k?: unknown }).k === "string" &&
 		typeof (value as { n?: unknown }).n === "string" &&
@@ -52,11 +56,21 @@ export function isSealed(value: unknown): value is Sealed {
 }
 
 /** `true` si al menos un campo del cuerpo viaja como valor sellado. */
-export function hasSealed(value: unknown): boolean {
-	if (isSealed(value)) return true;
-	if (Array.isArray(value)) return value.some(hasSealed);
-	if (typeof value === "object" && value !== null) return Object.values(value).some(hasSealed);
-	return false;
+export function hasSealed(value: unknown, maxDepth = HAS_SEALED_MAX_DEPTH): boolean {
+	const seen = new WeakSet<object>();
+	const visit = (node: unknown, depth: number): boolean => {
+		if (isSealed(node)) return true;
+		if (depth >= maxDepth || typeof node !== "object" || node === null) return false;
+		if (seen.has(node)) return false;
+		seen.add(node);
+		if (Array.isArray(node)) {
+			for (const item of node) if (visit(item, depth + 1)) return true;
+			return false;
+		}
+		for (const item of Object.values(node)) if (visit(item, depth + 1)) return true;
+		return false;
+	};
+	return visit(value, 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -70,6 +84,9 @@ export function b64urlEncode(bytes: Uint8Array): string {
 }
 
 export function b64urlDecode(text: string): Uint8Array {
+	if (!B64URL_RE.test(text) || text.length % 4 === 1) {
+		throw new Error("base64url inválido");
+	}
 	const normalized = text.replace(/-/g, "+").replace(/_/g, "/");
 	const padding = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
 	const binary = atob(normalized + padding);
@@ -186,12 +203,11 @@ export async function openText(key: CryptoKey, value: SealedText, aad: Uint8Arra
 	if (typeof value === "string") return value;
 	if (!isSealed(value)) return null;
 	try {
-		const plain = await crypto.subtle.decrypt(
-			{ name: "AES-GCM", iv: bs(b64urlDecode(value.n)), additionalData: bs(aad) },
-			key,
-			bs(b64urlDecode(value.c)),
-		);
-		return new TextDecoder().decode(plain);
+		const iv = b64urlDecode(value.n);
+		const ct = b64urlDecode(value.c);
+		if (iv.byteLength !== 12 || ct.byteLength < 16) return null;
+		const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bs(iv), additionalData: bs(aad) }, key, bs(ct));
+		return new TextDecoder("utf-8", { fatal: true }).decode(plain);
 	} catch {
 		return null;
 	}
@@ -223,9 +239,9 @@ export function carriesSealedText(payload: {
 		recommendation?: unknown;
 		ifUnanswered?: unknown;
 	} | null;
-	options?: { label?: unknown }[];
-	questions?: { question?: unknown; header?: unknown; options?: { label?: unknown }[] }[];
-	sealedViews?: unknown[];
+	options?: { label?: unknown }[] | null;
+	questions?: { question?: unknown; header?: unknown; options?: { label?: unknown }[] | null }[] | null;
+	sealedViews?: unknown[] | null;
 }): boolean {
 	if (Array.isArray(payload.sealedViews) && payload.sealedViews.length > 0) return true;
 	if (isSealed(payload.title) || isSealed(payload.message)) return true;
@@ -245,7 +261,10 @@ export function carriesSealedText(payload: {
 	return (
 		Array.isArray(payload.questions) &&
 		payload.questions.some(
-			(q) => isSealed(q?.question) || isSealed(q?.header) || (q?.options ?? []).some((o) => isSealed(o?.label)),
+			(q) =>
+				isSealed(q?.question) ||
+				isSealed(q?.header) ||
+				(Array.isArray(q?.options) && q.options.some((o) => isSealed(o?.label))),
 		)
 	);
 }

@@ -3,12 +3,14 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	AgentCommsRes,
+	Answer,
 	CHANNELS,
 	type Channel,
 	type CommEvent,
 	knownTypes,
 	MeshConversationRes,
 	parseFrame,
+	QuietHours,
 	SCHEMAS,
 	validateMessage,
 	validateSchema,
@@ -293,5 +295,67 @@ describe("contrato: fixtures", () => {
 		}
 		expect(parseFrame("{no json").ok).toBe(false);
 		expect(parseFrame("x".repeat(2_000_000)).ok).toBe(false);
+	});
+
+	it("rechaza claves de prototipo en validateMessage sin lanzar excepción (S1)", () => {
+		for (const key of ["constructor", "toString", "__proto__", "valueOf", "hasOwnProperty"]) {
+			for (const ch of CHANNELS) {
+				const res = validateMessage(ch, { v: 1, t: key, d: {} });
+				expect(res.ok).toBe(false);
+				if (!res.ok) expect(res.unknown).toBe(true);
+			}
+		}
+	});
+
+	it("aplica maxBytes en parseFrame también a objetos pre-parseados (S4)", () => {
+		const oversized = { v: 1, t: "agent.event", d: { e: { type: "msg", text: "a".repeat(2_000) } } };
+		const res = parseFrame(oversized, 512);
+		expect(res.ok).toBe(false);
+		if (!res.ok) expect(res.reason).toBe("too_large");
+	});
+
+	it("valida QuietHours estrictos HH:MM y Answer de cuestionario con texto opcional (S4)", () => {
+		expect(validateSchema(QuietHours, { from: "00:00", to: "23:59", tz: "UTC" }).ok).toBe(true);
+		expect(validateSchema(QuietHours, { from: "00:00", to: "99:99" }).ok).toBe(false);
+		expect(validateSchema(QuietHours, { from: "25:00", to: "08:00" }).ok).toBe(false);
+		expect(validateSchema(QuietHours, { from: "08:00", to: "09:60" }).ok).toBe(false);
+		expect(validateSchema(QuietHours, { from: "08:00", to: "09:00", tz: "A".repeat(65) }).ok).toBe(false);
+
+		expect(
+			validateSchema(Answer, {
+				answers: [{ questionIndex: 0, optionIds: ["0"], text: "nota extra" }],
+			}).ok,
+		).toBe(true);
+		expect(
+			validateSchema(Answer, {
+				answers: [
+					{
+						questionIndex: 0,
+						optionIds: ["0"],
+						text: { s: 1, k: "A".repeat(22), n: "A".repeat(16), c: "A".repeat(24) },
+					},
+				],
+			}).ok,
+		).toBe(true);
+		expect(
+			validateSchema(Answer, {
+				answers: [{ questionIndex: 0, optionIds: ["0"], text: { bogus: true } }],
+			}).ok,
+		).toBe(false);
+		expect(
+			validateSchema(Answer, {
+				answers: Array.from({ length: 17 }, (_, i) => ({ questionIndex: i, optionIds: ["0"] })),
+			}).ok,
+		).toBe(false);
+		expect(
+			validateSchema(Answer, {
+				answers: [{ questionIndex: 0, optionIds: Array.from({ length: 65 }, (_, i) => String(i)) }],
+			}).ok,
+		).toBe(false);
+		expect(
+			validateSchema(Answer, {
+				answers: [{ questionIndex: 0, optionIds: ["x".repeat(257)] }],
+			}).ok,
+		).toBe(false);
 	});
 });

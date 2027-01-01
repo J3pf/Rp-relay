@@ -48,10 +48,10 @@ el descifrado falle, así que se fijan aquí):
 
 | Campo sellado | `t` | `id` | Estado |
 |---|---|---|---|
-| `prompt.open` (y sus entradas `sealedViews[]`): `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` | Implementado (`v0.14.0`) |
-| `prompt.answer`: `answer.text`, `answer.answers[].text` | `prompt.answer` | `promptId` | Implementado (`v0.14.0`) |
-| cuerpo de push (`PushPromptBody` dentro de `prompt.open.push[].body` / `PushSealed.enc`) | `push` | — (cadena vacía) | Implementado (`v0.14.0`) |
-| `user.message`: `text` | `user.message` | `clientMsgId` | Implementado (`v0.14.0`) |
+| `prompt.open` (y sus entradas `sealedViews[]`): `title`, `message`, `context.{happening,done,risk,recommendation,ifUnanswered}`, `options[].label`, `questions[].question`, `questions[].header`, `questions[].options[].label` | `prompt.open` | `promptId` | Implementado (`v0.15.0`) |
+| `prompt.answer`: `answer.text`, `answer.answers[].text` | `prompt.answer` | `promptId` | Implementado (`v0.15.0`) |
+| cuerpo de push (`PushPromptBody` dentro de `prompt.open.push[].body` / `PushSealed.enc`) | `push` | — (cadena vacía) | Implementado (`v0.15.0`) |
+| `user.message`: `text` | `user.message` | `clientMsgId` | Implementado (`v0.15.0`) |
 | `PushSettledBody.preview` / `AgentSummary.lastMessagePreview` | `agent.preview` *(reservado)* | — | Pendiente |
 | `AgentEvent.e` / `AgentSnapshot.entries` | `agent.event` / `agent.snapshot` *(reservado)* | — / `seq` | Pendiente |
 | `CommView.text` / `MeshEdge.lastPreview` | `mesh.comm` *(reservado)* | `commId` | Pendiente |
@@ -69,7 +69,7 @@ respondida.
 Aditivo: las uniones aceptan la cadena en claro (v1) y el objeto sellado. Un cliente que no anuncia `enc1`
 sigue recibiendo y enviando texto en claro.
 
-**Implementado en v0.14.0** — estos son los campos que el esquema acepta actualmente como `string | sealed`:
+**Implementado en v0.15.0** — estos son los campos que el esquema acepta actualmente como `string | sealed`:
 
 | Mensaje | Campos |
 |---|---|
@@ -80,7 +80,7 @@ sigue recibiendo y enviando texto en claro.
 | `user.message` | `text` |
 | `prompt.answer` / `POST /v1/prompts/{id}/answer` | `answer.text` (tanto `{ text }` como `{ optionIds, text? }`), `answer.answers[].text` |
 
-**Pendiente (no implementado en v0.14.0)** — el esquema todavía los mantiene en claro:
+**Pendiente (no implementado en v0.15.0)** — el esquema todavía los mantiene en claro:
 
 - `AgentEvent.e` (eventos de Pi en streaming y persistidos)
 - `AgentSnapshot.entries` (entradas de historial en claro)
@@ -90,7 +90,7 @@ sigue recibiendo y enviando texto en claro.
 Metadatos que **siguen** en claro por necesidad de enrutado (y se declaran en §8): ids, tipos, `kind`,
 `category`, `danger`, `agentId`, `machineId`, estados, marcas de tiempo, tamaños y `sha256` del ciphertext.
 
-## 5. Adjuntos
+## 5. Adjuntos *(Pendiente de implementación en v0.15.0 — los adjuntos actuales siguen en claro)*
 
 El fichero **no** se cifra con `K` directamente: se genera una clave de contenido por adjunto,
 `file_key` = 32 bytes aleatorios, y se cifra en bloques para permitir streaming.
@@ -192,7 +192,7 @@ prompt.open  ──┬─►  push[deviceA] = seal(K(machine,deviceA), PushPromp
 
 ### Previews y resúmenes
 
-Objetivo del contrato, **no implementado en v0.14.0**: `AgentSummary.lastMessagePreview`,
+Objetivo del contrato, **no implementado en v0.15.0**: `AgentSummary.lastMessagePreview`,
 `PushSettledBody.preview` y los textos del mesh (`CommView.text` / `MeshEdge.lastPreview`) pasan a
 `SealedText` y los sella quien tiene el texto (la máquina o el agente). Hoy el relay sigue calculando
 `lastMessagePreview` (`src/domain/agents.ts`), sigue truncando el texto de las comunicaciones en el

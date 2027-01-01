@@ -40,9 +40,9 @@ export const PushChannelReq = Type.Object({
 	apnsEnvironment: Type.Optional(Type.Union([Type.Literal("sandbox"), Type.Literal("production")])),
 });
 export const QuietHours = Type.Object({
-	from: Type.String({ pattern: "^\\d{2}:\\d{2}$" }),
-	to: Type.String({ pattern: "^\\d{2}:\\d{2}$" }),
-	tz: Type.Optional(Type.String()),
+	from: Type.String({ pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }),
+	to: Type.String({ pattern: "^([01]\\d|2[0-3]):[0-5]\\d$" }),
+	tz: Type.Optional(Type.String({ maxLength: 64 })),
 });
 export type QuietHours = Static<typeof QuietHours>;
 
