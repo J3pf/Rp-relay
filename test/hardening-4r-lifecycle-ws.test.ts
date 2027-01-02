@@ -136,8 +136,8 @@ describe("C-09 & W-18 & W-17: config defaults, applyEnv overrides, publicUrl val
 	it("validates non-empty publicUrl as http: or https: in parseConfig()", () => {
 		expect(parseConfig({ publicUrl: "http://127.0.0.1:8787" }, {}).publicUrl).toBe("http://127.0.0.1:8787");
 		expect(parseConfig({ publicUrl: "https://relay.example.com" }, {}).publicUrl).toBe("https://relay.example.com");
-		expect(parseConfig({ publicUrl: "" }, {}).publicUrl).toBe("");
 
+		expect(() => parseConfig({ publicUrl: "" }, {})).toThrow(/publicUrl/);
 		expect(() => parseConfig({ publicUrl: "not-a-url" }, {})).toThrow(/publicUrl/);
 		expect(() => parseConfig({ publicUrl: "ftp://relay.example.com" }, {})).toThrow(/http:|https:/);
 		expect(() => parseConfig({ publicUrl: "javascript:alert(1)" }, {})).toThrow(/http:|https:/);

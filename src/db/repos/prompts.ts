@@ -153,12 +153,11 @@ export class PromptsRepo {
 		return m;
 	}
 	/** 'answered' sin entregar durante más de un día se da por expirado. */
-	expireStaleAnswered(before: number): PromptRow[] {
+	expireStaleAnswered(before: number, now = Date.now()): PromptRow[] {
 		const rows = stmt(this.db, "SELECT * FROM prompts WHERE state='answered' AND answered_at<?").all(
 			before,
 		) as PromptRow[];
 		const expired: PromptRow[] = [];
-		const now = Date.now();
 		for (const r of rows) {
 			const prev = this.close(r.id, "expired", "relay_timeout", null, now);
 			if (prev) expired.push(prev);

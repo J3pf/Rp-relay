@@ -2,7 +2,7 @@ import { chmodSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
-import { backupsDir, blobsDir, DEFAULT_CONFIG_PATH, dbPath, parseConfig } from "../config.js";
+import { backupsDir, blobsDir, type Config, DEFAULT_CONFIG_PATH, dbPath, loadConfig, parseConfig } from "../config.js";
 import { openDb } from "../db/index.js";
 import { migrate } from "../db/migrate.js";
 import { Repos } from "../db/repos/index.js";
@@ -30,34 +30,37 @@ export async function init(argv: string[]): Promise<void> {
 		},
 	});
 	const configFile = values.config ?? process.env.RP_CONFIG ?? DEFAULT_CONFIG_PATH;
-	const interactive = !values.yes && process.stdin.isTTY === true;
-	const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
-	const ask = async (q: string, def: string): Promise<string> => {
-		if (!rl) return def;
-		const a = (await rl.question(`${q} [${def}]: `)).trim();
-		return a || def;
-	};
 
-	const publicUrl = values["public-url"] ?? (await ask("URL pública del relay (https://…)", "http://127.0.0.1:8787"));
-	const relayName = values.name ?? (await ask("Nombre del relay", "Servidor casa"));
-	const dataDir = values["data-dir"] ?? (await ask("Directorio de datos", "/var/lib/rp-relay"));
-	rl?.close();
-
-	const raw: Record<string, unknown> = {
-		listen: { host: values.host ?? "127.0.0.1", port: Number(values.port ?? 8787) },
-		publicUrl,
-		dataDir,
-		relayName,
-	};
-	if (values["fcm-file"]) raw.fcm = { serviceAccountFile: values["fcm-file"] };
-	if (values["tls-cert"] && values["tls-key"]) raw.tls = { cert: values["tls-cert"], key: values["tls-key"] };
-	if (values["acme-domain"] && values["acme-email"])
-		raw.tls = { acme: { domain: values["acme-domain"], email: values["acme-email"] } };
-	const config = parseConfig(raw, {});
-
+	let config: Config;
 	if (existsSync(configFile) && !values.force) {
 		console.log(c.yellow(`• ${configFile} ya existe: se conserva (usa --force para sobrescribir)`));
+		config = loadConfig(configFile, {});
 	} else {
+		const interactive = !values.yes && process.stdin.isTTY === true;
+		const rl = interactive ? createInterface({ input: process.stdin, output: process.stdout }) : null;
+		const ask = async (q: string, def: string): Promise<string> => {
+			if (!rl) return def;
+			const a = (await rl.question(`${q} [${def}]: `)).trim();
+			return a || def;
+		};
+
+		const publicUrl = values["public-url"] ?? (await ask("URL pública del relay (https://…)", "http://127.0.0.1:8787"));
+		const relayName = values.name ?? (await ask("Nombre del relay", "Servidor casa"));
+		const dataDir = values["data-dir"] ?? (await ask("Directorio de datos", "/var/lib/rp-relay"));
+		rl?.close();
+
+		const raw: Record<string, unknown> = {
+			listen: { host: values.host ?? "127.0.0.1", port: Number(values.port ?? 8787) },
+			publicUrl,
+			dataDir,
+			relayName,
+		};
+		if (values["fcm-file"]) raw.fcm = { serviceAccountFile: values["fcm-file"] };
+		if (values["tls-cert"] && values["tls-key"]) raw.tls = { cert: values["tls-cert"], key: values["tls-key"] };
+		if (values["acme-domain"] && values["acme-email"])
+			raw.tls = { acme: { domain: values["acme-domain"], email: values["acme-email"] } };
+		config = parseConfig(raw, {});
+
 		mkdirSync(dirname(configFile), { recursive: true, mode: 0o700 });
 		writeFileSync(configFile, `${JSON.stringify(raw, null, 2)}\n`, { mode: 0o600 });
 		try {
@@ -68,20 +71,25 @@ export async function init(argv: string[]): Promise<void> {
 		console.log(c.green(`✓ configuración escrita en ${configFile}`));
 	}
 
-	mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
-	mkdirSync(blobsDir(config), { recursive: true, mode: 0o700 });
-	mkdirSync(backupsDir(config), { recursive: true, mode: 0o700 });
+	for (const d of [config.dataDir, blobsDir(config), backupsDir(config)]) {
+		mkdirSync(d, { recursive: true, mode: 0o700 });
+		try {
+			chmodSync(d, 0o700);
+		} catch {
+			// sistemas de archivos sin permisos POSIX
+		}
+	}
 	const dbFile = dbPath(config);
 	const db = openDb(dbFile);
+	let applied: number[];
+	let relayId: string;
 	try {
-		chmodSync(dbFile, 0o600);
-	} catch {
-		// sistemas de archivos sin permisos POSIX
+		applied = migrate(db);
+		const repos = new Repos(db);
+		relayId = repos.meta.relayId();
+	} finally {
+		db.close();
 	}
-	const applied = migrate(db);
-	const repos = new Repos(db);
-	const relayId = repos.meta.relayId();
-	db.close();
 	ensureAdminToken(config);
 	console.log(
 		c.green(

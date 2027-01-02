@@ -36,12 +36,24 @@ async function main(): Promise<void> {
 	const argv = process.argv.slice(2);
 	// --config es global: se traslada a RP_CONFIG antes de que cada comando cargue la configuración
 	for (let i = 0; i < argv.length; i++) {
-		if (argv[i] === "--config" && argv[i + 1]) {
-			process.env.RP_CONFIG = argv[i + 1];
+		if (argv[i] === "--config") {
+			const next = argv[i + 1];
+			if (!next || next.startsWith("-")) {
+				console.error("error: --config requiere una ruta de archivo");
+				process.exitCode = 2;
+				return;
+			}
+			process.env.RP_CONFIG = next;
 			argv.splice(i, 2);
 			i--;
 		} else if (argv[i]?.startsWith("--config=")) {
-			process.env.RP_CONFIG = argv[i]!.slice(9);
+			const val = argv[i]!.slice(9);
+			if (!val) {
+				console.error("error: --config requiere una ruta de archivo");
+				process.exitCode = 2;
+				return;
+			}
+			process.env.RP_CONFIG = val;
 			argv.splice(i, 1);
 			i--;
 		}
@@ -75,8 +87,17 @@ async function main(): Promise<void> {
 		case "migrate": {
 			const config = loadConfig();
 			const db = openDb(dbPath(config));
-			const applied = migrate(db, { beforeApply: () => void backupNow(db, backupsDir(config)) });
-			db.close();
+			let applied: number[];
+			try {
+				applied = migrate(db, {
+					beforeApply: () => {
+						const hasData = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='devices'").get();
+						if (hasData) backupNow(db, backupsDir(config));
+					},
+				});
+			} finally {
+				db.close();
+			}
 			console.log(
 				applied.length ? c.green(`✓ migraciones aplicadas: ${applied.join(", ")}`) : "Sin migraciones pendientes.",
 			);

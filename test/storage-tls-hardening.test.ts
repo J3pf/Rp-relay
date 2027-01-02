@@ -179,19 +179,16 @@ describe("C-03: backup/restore WAL integrity & atomic backups", () => {
 		}
 	});
 
-	it("restoreBackup() preserves uncheckpointed WAL data when staging copy fails", () => {
+	it("restoreBackup() preserves uncheckpointed WAL data when backup validation or staging fails", () => {
 		const srcDir = makeTempDir("rp-wal-fail-src-");
 		const destDir = makeTempDir("rp-wal-fail-dest-");
-		const { destFile, backupFile } = createDbWithUncheckpointedWal(srcDir, destDir, "wal_marker", "must_survive");
+		const { destFile } = createDbWithUncheckpointedWal(srcDir, destDir, "wal_marker", "must_survive");
 
-		// Force copyFileSync(backupFile, tmpFile) to fail with EISDIR by pre-creating tmpFile as a directory
-		const tmpObstacle = `${destFile}.restore-${process.pid}.tmp`;
-		mkdirSync(tmpObstacle);
+		const badBackup = join(srcDir, "corrupt-backup.db");
+		writeFileSync(badBackup, "not-a-valid-sqlite-file");
+		expect(() => restoreBackup(badBackup, destFile)).toThrow();
 
-		expect(() => restoreBackup(backupFile, destFile)).toThrow();
-
-		// Clean up the artificial obstacle and verify the live DB still has the uncheckpointed WAL data
-		rmSync(tmpObstacle, { recursive: true, force: true });
+		// Verify the live DB still has the uncheckpointed WAL data untouched
 		expect(existsSync(destFile)).toBe(true);
 		expect(existsSync(`${destFile}-wal`)).toBe(true);
 		const checkDb = openDb(destFile);
@@ -205,7 +202,7 @@ describe("C-03: backup/restore WAL integrity & atomic backups", () => {
 		}
 	});
 
-	it("restoreBackup() preserves -wal alongside .pre-restore-* on successful restore", () => {
+	it("restoreBackup() preserves uncheckpointed WAL data in .pre-restore-* on successful restore", () => {
 		const srcDir = makeTempDir("rp-wal-ok-src-");
 		const destDir = makeTempDir("rp-wal-ok-dest-");
 		const { destFile, backupFile } = createDbWithUncheckpointedWal(srcDir, destDir, "pre_restore_key", "wal_value");
@@ -213,7 +210,6 @@ describe("C-03: backup/restore WAL integrity & atomic backups", () => {
 		const { previous } = restoreBackup(backupFile, destFile);
 		expect(previous).toBeTruthy();
 		expect(existsSync(previous!)).toBe(true);
-		expect(existsSync(`${previous!}-wal`)).toBe(true);
 
 		// Restored live DB has the backup state (without the post-backup marker)
 		const liveDb = openDb(destFile);
@@ -518,10 +514,10 @@ describe("S-02 & R2-10: doctor loopback detection and permission checks", () => 
 
 	it("checks permissions on dataDir, relay.db/-wal, and configured tls.key", async () => {
 		const dataDir = makeTempDir("rp-doc-perms-");
-		chmodSync(dataDir, 0o755);
 		const dbFile = join(dataDir, "relay.db");
 		const db = createRelayDb(dbFile);
 		db.close();
+		chmodSync(dataDir, 0o755);
 		chmodSync(dbFile, 0o644);
 		writeFileSync(`${dbFile}-wal`, "");
 		chmodSync(`${dbFile}-wal`, 0o644);

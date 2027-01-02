@@ -248,6 +248,10 @@ export class AgentsRepo {
 			}
 			stmt(this.db, "DELETE FROM events WHERE agent_id=?").run(agentId);
 			stmt(this.db, "DELETE FROM snapshots WHERE agent_id=?").run(agentId);
+			stmt(
+				this.db,
+				"DELETE FROM push_outbox WHERE acked_at IS NULL AND ref_id IN (SELECT id FROM prompts WHERE agent_id=?)",
+			).run(agentId);
 			stmt(this.db, "DELETE FROM prompts WHERE agent_id=?").run(agentId);
 			stmt(this.db, "DELETE FROM comms WHERE agent_id=?").run(agentId);
 			stmt(this.db, "DELETE FROM agents WHERE id=?").run(agentId);
@@ -261,6 +265,19 @@ export class AgentsRepo {
 				this.db,
 				"SELECT id FROM agents WHERE online=0 AND archived_at IS NULL AND last_seen_at<? AND id NOT IN (SELECT agent_id FROM prompts WHERE state IN ('open','answered'))",
 			).all(before) as { id: string }[]
+		).map((r) => r.id);
+		for (const id of ids) this.delete(id);
+		return ids;
+	}
+	/** Agentes archivados pertenecientes a máquinas revocadas. */
+	purgeArchivedOfRevokedMachines(): string[] {
+		const ids = (
+			stmt(
+				this.db,
+				`SELECT a.id FROM agents a
+				 INNER JOIN machines m ON m.id = a.machine_id
+				 WHERE a.archived_at IS NOT NULL AND m.revoked_at IS NOT NULL`,
+			).all() as { id: string }[]
 		).map((r) => r.id);
 		for (const id of ids) this.delete(id);
 		return ids;

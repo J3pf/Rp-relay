@@ -20,8 +20,11 @@ export async function runRetention(c: Ctx, now = Date.now()): Promise<RetentionS
 	const { repos, config, publisher, blobs } = c;
 	const L = config.limits;
 	const events = repos.events.prune(now - L.eventRetentionDays * DAY, L.eventsPerAgent);
-	// no se purgan agentes con prompts abiertos o conectados
-	const stale = repos.agents.purgeOffline(now - L.offlineAgentRetentionDays * DAY);
+	// no se purgan agentes con prompts abiertos o conectados; sí se purgan archivados de máquinas revocadas
+	const stale = [
+		...repos.agents.purgeOffline(now - L.offlineAgentRetentionDays * DAY),
+		...repos.agents.purgeArchivedOfRevokedMachines(),
+	];
 	for (const id of stale) {
 		c.agents.clearGrace(id);
 		c.agents.clearAgentState(id);
@@ -30,7 +33,7 @@ export async function runRetention(c: Ctx, now = Date.now()): Promise<RetentionS
 		c.messages.forget(id);
 		publisher.agentRemoved(id);
 	}
-	const staleAnswered = c.prompts.expireStaleAnswered(now - DAY);
+	const staleAnswered = c.prompts.expireStaleAnswered(now - DAY, now);
 	const prompts = repos.prompts.purgeClosed(now - L.promptRetentionDays * DAY);
 	const codes = repos.pairing.purge(now - DAY);
 	const outbox = repos.outbox.purge(now);

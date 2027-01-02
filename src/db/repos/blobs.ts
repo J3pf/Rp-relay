@@ -13,6 +13,7 @@ export interface BlobRow {
 
 export class BlobsRepo {
 	private deleteTx?: (id: string) => void;
+	private revokeMachineGrantsTx?: (machineId: string) => number;
 	constructor(private db: DB) {}
 	insert(b: BlobRow): void {
 		stmt(
@@ -39,6 +40,20 @@ export class BlobsRepo {
 			stmt(this.db, "SELECT 1 FROM blob_device_grants WHERE blob_id=? AND device_id=?").get(blobId, deviceId) !==
 			undefined
 		);
+	}
+	revokeDeviceGrants(deviceId: string): number {
+		return stmt(this.db, "DELETE FROM blob_device_grants WHERE device_id=?").run(deviceId).changes;
+	}
+	revokeMachineGrants(machineId: string): number {
+		this.revokeMachineGrantsTx ??= this.db.transaction((mid: string) => {
+			const machineGrants = stmt(this.db, "DELETE FROM blob_grants WHERE machine_id=?").run(mid).changes;
+			const deviceGrants = stmt(
+				this.db,
+				"DELETE FROM blob_device_grants WHERE blob_id IN (SELECT id FROM blobs WHERE uploaded_by=?)",
+			).run(`machine:${mid}`).changes;
+			return machineGrants + deviceGrants;
+		});
+		return this.revokeMachineGrantsTx(machineId);
 	}
 	expired(now: number): BlobRow[] {
 		return stmt(this.db, "SELECT * FROM blobs WHERE expires_at<=?").all(now) as BlobRow[];

@@ -70,6 +70,7 @@ export class Relay {
 	private inFlightTasks = new Set<Promise<void>>();
 	private acme: AcmeChallengeServer | null = null;
 	private stopped = false;
+	private stopPromise: Promise<void> | null = null;
 	private tlsActive = false;
 
 	private constructor(
@@ -87,6 +88,11 @@ export class Relay {
 		const { config } = opts;
 		const log = opts.log ?? createLogger(config.logLevel);
 		mkdirSync(config.dataDir, { recursive: true, mode: 0o700 });
+		try {
+			chmodSync(config.dataDir, 0o700);
+		} catch {
+			// sistemas de archivos sin permisos POSIX
+		}
 		const dbFile = dbPath(config);
 		const db = openDb(dbFile);
 		try {
@@ -366,9 +372,14 @@ export class Relay {
 	}
 
 	/** Cierre ordenado (SIGTERM): deja de aceptar, avisa con 1012, vacía escrituras y cierra la DB. */
-	async stop(): Promise<void> {
-		if (this.stopped) return;
+	stop(): Promise<void> {
+		if (this.stopPromise) return this.stopPromise;
 		this.stopped = true;
+		this.stopPromise = this.stopInternal();
+		return this.stopPromise;
+	}
+
+	private async stopInternal(): Promise<void> {
 		const { ctx, log } = this;
 		sdNotify("STOPPING=1");
 		this.clearTimers();

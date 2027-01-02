@@ -73,7 +73,6 @@ export class CommsRepo {
 				peer_ref=COALESCE(comms.peer_ref, excluded.peer_ref),
 				peer_agent_id=COALESCE(comms.peer_agent_id, excluded.peer_agent_id),
 				reply_to=COALESCE(comms.reply_to, excluded.reply_to),
-				text=COALESCE(comms.text, excluded.text),
 				updated_at=excluded.updated_at
 			RETURNING *`,
 		).get({

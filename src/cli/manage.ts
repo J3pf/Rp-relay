@@ -1,21 +1,40 @@
 import { parseArgs } from "node:util";
-import { adminCall, c, fmtTime, open, table } from "./util.js";
+import { loadConfig } from "../config.js";
+import { adminCall, c, fmtTime, open, openReadOnly, table } from "./util.js";
 
 async function revoke(kind: "device" | "machine", id: string): Promise<void> {
-	const { config, repos, close } = open();
+	const config = loadConfig();
+	const live = await adminCall<{ ok?: boolean; error?: { message: string } }>(config, "POST", "/admin/revoke", {
+		kind,
+		id,
+	});
+	if (live) {
+		if (live.status === 200)
+			return console.log(c.green(`✓ ${kind === "device" ? "dispositivo" : "PC"} ${id} revocado (conexiones cerradas)`));
+		throw new Error(live.data?.error?.message ?? `HTTP ${live.status}`);
+	}
+	const { repos, close } = open();
 	try {
-		const live = await adminCall<{ ok?: boolean; error?: { message: string } }>(config, "POST", "/admin/revoke", {
-			kind,
-			id,
-		});
-		if (live) {
-			if (live.status === 200)
-				return console.log(
-					c.green(`✓ ${kind === "device" ? "dispositivo" : "PC"} ${id} revocado (conexiones cerradas)`),
-				);
-			throw new Error(live.data?.error?.message ?? `HTTP ${live.status}`);
-		}
-		const ok = kind === "device" ? repos.devices.revoke(id, Date.now()) : repos.machines.revoke(id, Date.now());
+		const ok = repos.db.transaction(() => {
+			const now = Date.now();
+			if (kind === "device") {
+				if (!repos.devices.revoke(id, now)) return false;
+				repos.pairing.deleteUnusedByCreator(id);
+				repos.blobs.revokeDeviceGrants(id);
+				repos.outbox.deleteForDevice(id);
+				return true;
+			}
+			if (!repos.machines.revoke(id, now)) return false;
+			repos.blobs.revokeMachineGrants(id);
+			for (const agent of repos.agents.byMachine(id)) {
+				for (const p of repos.prompts.openForAgent(agent.id, ["open", "answered"])) {
+					repos.prompts.close(p.id, "cancelled", "relay_grace", null, now);
+					repos.outbox.dropPromptDeliveries(p.id, now);
+				}
+				repos.agents.setOffline(agent.id, now);
+			}
+			return true;
+		})();
 		if (!ok) throw new Error("no encontrado o ya revocado");
 		console.log(
 			c.green(`✓ ${kind === "device" ? "dispositivo" : "PC"} ${id} revocado`) +
@@ -33,7 +52,7 @@ export async function devices(argv: string[]): Promise<void> {
 		return revoke("device", id);
 	}
 	if (sub && sub !== "list") throw new Error("uso: rp-relay devices list | revoke <id>");
-	const { repos, close } = open();
+	const { repos, close } = openReadOnly();
 	try {
 		const rows = repos.devices
 			.list(true)
@@ -73,25 +92,28 @@ export async function machines(argv: string[]): Promise<void> {
 		if (!id) throw new Error("uso: rp-relay machines set <id> [--name N] [--context C] [--color #RRGGBB]");
 		if (values.color && !/^#[0-9A-Fa-f]{6}$/.test(values.color)) throw new Error("--color debe ser #RRGGBB");
 		const patch = { name: values.name, context: values.context, color: values.color };
-		const { config, repos, close } = open();
-		try {
-			const live = await adminCall<{ error?: { message: string } }>(
-				config,
-				"POST",
-				`/admin/machines/${encodeURIComponent(id)}`,
-				patch,
-			);
-			if (live) {
-				if (live.status !== 200) throw new Error(live.data?.error?.message ?? `HTTP ${live.status}`);
-			} else if (!repos.machines.patch(id, patch)) throw new Error("PC no encontrada");
-			console.log(c.green(`✓ PC ${id} actualizada`));
-		} finally {
-			close();
+		const config = loadConfig();
+		const live = await adminCall<{ error?: { message: string } }>(
+			config,
+			"POST",
+			`/admin/machines/${encodeURIComponent(id)}`,
+			patch,
+		);
+		if (live) {
+			if (live.status !== 200) throw new Error(live.data?.error?.message ?? `HTTP ${live.status}`);
+		} else {
+			const { repos, close } = open();
+			try {
+				if (!repos.machines.patch(id, patch)) throw new Error("PC no encontrada");
+			} finally {
+				close();
+			}
 		}
+		console.log(c.green(`✓ PC ${id} actualizada`));
 		return;
 	}
 	if (sub && sub !== "list") throw new Error("uso: rp-relay machines list | set <id> … | revoke <id>");
-	const { repos, close } = open();
+	const { repos, close } = openReadOnly();
 	try {
 		const counts = repos.agents.counts();
 		const rows = repos.machines
@@ -116,24 +138,20 @@ export async function machines(argv: string[]): Promise<void> {
 }
 
 export async function pushTest(argv: string[]): Promise<void> {
-	const { config, close } = open();
-	try {
-		const live = await adminCall<{
-			results?: { deviceId: string; direct: string; fcm: string; apns?: string; error?: string }[];
-			error?: { message: string };
-		}>(config, "POST", "/admin/push-test", { deviceId: argv[0] });
-		if (!live)
-			throw new Error(
-				"el relay no está en marcha: la prueba de push necesita el servidor activo (systemctl start rp-relay)",
-			);
-		if (live.status !== 200) throw new Error(live.data?.error?.message ?? `HTTP ${live.status}`);
-		const results = live.data.results ?? [];
-		if (results.length === 0) return console.log(c.yellow("No hay dispositivos a los que enviar."));
-		for (const r of results)
-			console.log(
-				`${r.deviceId}  directo: ${r.direct}  fcm: ${r.fcm}  apns: ${r.apns ?? "off"}${r.error ? `  (${r.error})` : ""}`,
-			);
-	} finally {
-		close();
-	}
+	const config = loadConfig();
+	const live = await adminCall<{
+		results?: { deviceId: string; direct: string; fcm: string; apns?: string; error?: string }[];
+		error?: { message: string };
+	}>(config, "POST", "/admin/push-test", { deviceId: argv[0] });
+	if (!live)
+		throw new Error(
+			"el relay no está en marcha: la prueba de push necesita el servidor activo (systemctl start rp-relay)",
+		);
+	if (live.status !== 200) throw new Error(live.data?.error?.message ?? `HTTP ${live.status}`);
+	const results = live.data.results ?? [];
+	if (results.length === 0) return console.log(c.yellow("No hay dispositivos a los que enviar."));
+	for (const r of results)
+		console.log(
+			`${r.deviceId}  directo: ${r.direct}  fcm: ${r.fcm}  apns: ${r.apns ?? "off"}${r.error ? `  (${r.error})` : ""}`,
+		);
 }

@@ -1,5 +1,14 @@
-import { X509Certificate } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { randomBytes, X509Certificate } from "node:crypto";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { createSecureContext } from "node:tls";
@@ -142,6 +151,11 @@ export async function ensureAcmeCert(
 	if (!tls || isFileTls(tls)) throw new Error("ACME no configurado");
 	const dir = join(config.dataDir, "acme");
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	try {
+		chmodSync(dir, 0o700);
+	} catch {
+		// non-POSIX filesystems
+	}
 	const certFile = join(dir, "fullchain.pem");
 	const keyFile = join(dir, "domain.key");
 	if (!force && existsSync(certFile) && existsSync(keyFile)) {
@@ -158,7 +172,14 @@ export async function ensureAcmeCert(
 	const acme = mod.default ?? mod;
 	const accountFile = join(dir, "account.key");
 	const accountKey: Buffer = existsSync(accountFile) ? readFileSync(accountFile) : await acme.crypto.createPrivateKey();
-	if (!existsSync(accountFile)) writeFileSync(accountFile, accountKey, { mode: 0o600 });
+	if (!existsSync(accountFile)) {
+		writeFileSync(accountFile, accountKey, { mode: 0o600 });
+		try {
+			chmodSync(accountFile, 0o600);
+		} catch {
+			// non-POSIX filesystems
+		}
+	}
 	const client = new acme.Client({
 		directoryUrl: tls.acme.directoryUrl ?? acme.directory.letsencrypt.production,
 		accountKey,
@@ -180,21 +201,39 @@ export async function ensureAcmeCert(
 		if (!validateTlsPair(keyBuf, certBuf)) {
 			throw new Error("el certificado y la clave ACME renovados no coinciden");
 		}
-		const certTmp = `${certFile}.tmp`;
-		const keyTmp = `${keyFile}.tmp`;
-		const certBak = `${certFile}.bak`;
+		const suffix = `${process.pid}-${randomBytes(6).toString("hex")}`;
+		const certTmp = `${certFile}.${suffix}.tmp`;
+		const keyTmp = `${keyFile}.${suffix}.tmp`;
+		const certBak = `${certFile}.${suffix}.bak`;
 		let hadExistingCert = false;
 		let certSwapped = false;
 		try {
 			writeFileSync(certTmp, certBuf, { mode: 0o600 });
 			writeFileSync(keyTmp, keyBuf, { mode: 0o600 });
+			try {
+				chmodSync(certTmp, 0o600);
+				chmodSync(keyTmp, 0o600);
+			} catch {
+				// non-POSIX filesystems
+			}
 			if (existsSync(certFile)) {
 				copyFileSync(certFile, certBak);
+				try {
+					chmodSync(certBak, 0o600);
+				} catch {
+					// non-POSIX filesystems
+				}
 				hadExistingCert = true;
 			}
 			renameSync(certTmp, certFile);
 			certSwapped = true;
 			renameSync(keyTmp, keyFile);
+			try {
+				chmodSync(certFile, 0o600);
+				chmodSync(keyFile, 0o600);
+			} catch {
+				// non-POSIX filesystems
+			}
 			if (hadExistingCert) rmSync(certBak, { force: true });
 		} catch (writeErr) {
 			if (certSwapped && hadExistingCert && existsSync(certBak)) {

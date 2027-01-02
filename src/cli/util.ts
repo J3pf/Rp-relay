@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { adminTokenPath, type Config, dbPath, loadConfig } from "../config.js";
+import { backupNow } from "../backup/index.js";
+import { adminTokenPath, backupsDir, type Config, dbPath, loadConfig } from "../config.js";
 import { openDb } from "../db/index.js";
 import { migrate } from "../db/migrate.js";
 import { Repos } from "../db/repos/index.js";
@@ -18,7 +19,23 @@ export const c = {
 export function open(): { config: Config; repos: Repos; close(): void } {
 	const config = loadConfig();
 	const db = openDb(dbPath(config));
-	migrate(db);
+	try {
+		migrate(db, {
+			beforeApply: () => {
+				const hasData = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='devices'").get();
+				if (hasData) backupNow(db, backupsDir(config));
+			},
+		});
+		return { config, repos: new Repos(db), close: () => db.close() };
+	} catch (err) {
+		db.close();
+		throw err;
+	}
+}
+
+export function openReadOnly(): { config: Config; repos: Repos; close(): void } {
+	const config = loadConfig();
+	const db = openDb(dbPath(config), { readonly: true });
 	return { config, repos: new Repos(db), close: () => db.close() };
 }
 
@@ -42,7 +59,40 @@ export function localBase(config: Config): { proto: "http" | "https"; host: stri
 	};
 }
 
-/** Llama a la API de administración del relay en marcha; `null` si no responde (relay parado). */
+function resolveAdminTimeout(timeoutMs?: number): number {
+	const envTimeout = process.env.RP_ADMIN_TIMEOUT_MS ? Number(process.env.RP_ADMIN_TIMEOUT_MS) : undefined;
+	return timeoutMs ?? (Number.isFinite(envTimeout) && envTimeout! > 0 ? envTimeout! : 15_000);
+}
+
+/** Sondea `GET /healthz` en el endpoint local del relay; devuelve `null` sólo si hay `ECONNREFUSED`. */
+export async function healthzProbe(config: Config, timeoutMs?: number): Promise<{ status: number } | null> {
+	const { proto, host, port } = localBase(config);
+	const timeout = resolveAdminTimeout(timeoutMs);
+
+	return new Promise((resolve, reject) => {
+		const req = (proto === "https" ? httpsRequest : httpRequest)(
+			{
+				host,
+				port,
+				path: "/healthz",
+				method: "GET",
+				timeout,
+				...(proto === "https" && isLoopbackHost(host) ? { rejectUnauthorized: false } : {}),
+			},
+			(res) => {
+				res.resume();
+				res.on("end", () => resolve({ status: res.statusCode ?? 0 }));
+			},
+		);
+		req.on("error", (e: NodeJS.ErrnoException) => (e.code === "ECONNREFUSED" ? resolve(null) : reject(e)));
+		req.on("timeout", () => {
+			req.destroy(new Error("tiempo de espera agotado"));
+		});
+		req.end();
+	});
+}
+
+/** Llama a la API de administración del relay en marcha; `null` sólo si el relay no responde (`ECONNREFUSED`). */
 export async function adminCall<T = unknown>(
 	config: Config,
 	method: "GET" | "POST",
@@ -50,16 +100,24 @@ export async function adminCall<T = unknown>(
 	body?: unknown,
 	timeoutMs?: number,
 ): Promise<{ status: number; data: T } | null> {
+	const tokenPath = adminTokenPath(config);
 	let token: string;
 	try {
-		token = readFileSync(adminTokenPath(config), "utf8").trim();
-	} catch {
-		return null;
+		token = readFileSync(tokenPath, "utf8").trim();
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+			throw new Error(`no se pudo leer ${tokenPath}: ${(err as Error).message}`);
+		}
+		const live = await healthzProbe(config, timeoutMs);
+		if (live === null) return null;
+		throw new Error(`admin.token no encontrado en ${tokenPath}, pero el relay está en marcha`);
+	}
+	if (!token) {
+		throw new Error(`admin.token está vacío en ${tokenPath}`);
 	}
 	const { proto, host, port } = localBase(config);
 	const payload = body === undefined ? undefined : JSON.stringify(body);
-	const envTimeout = process.env.RP_ADMIN_TIMEOUT_MS ? Number(process.env.RP_ADMIN_TIMEOUT_MS) : undefined;
-	const timeout = timeoutMs ?? (Number.isFinite(envTimeout) && envTimeout! > 0 ? envTimeout! : 15_000);
+	const timeout = resolveAdminTimeout(timeoutMs);
 
 	return new Promise((resolve, reject) => {
 		const req = (proto === "https" ? httpsRequest : httpRequest)(

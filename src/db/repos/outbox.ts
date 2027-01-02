@@ -14,18 +14,25 @@ export interface OutboxRow {
 
 /** Entregas del canal directo pendientes de `push.ack`. */
 export class OutboxRepo {
+	private insertTx?: (r: Omit<OutboxRow, "acked_at">) => void;
 	constructor(private db: DB) {}
 	insert(r: Omit<OutboxRow, "acked_at">): void {
-		if (r.ref_id !== null) {
+		this.insertTx ??= this.db.transaction((row: Omit<OutboxRow, "acked_at">) => {
+			if (row.ref_id !== null) {
+				stmt(
+					this.db,
+					"UPDATE push_outbox SET acked_at=? WHERE device_id=? AND kind=? AND ref_id=? AND acked_at IS NULL",
+				).run(row.created_at, row.device_id, row.kind, row.ref_id);
+			}
 			stmt(
 				this.db,
-				"UPDATE push_outbox SET acked_at=? WHERE device_id=? AND kind=? AND ref_id=? AND acked_at IS NULL",
-			).run(r.created_at, r.device_id, r.kind, r.ref_id);
-		}
-		stmt(
-			this.db,
-			"INSERT OR IGNORE INTO push_outbox(push_id,device_id,kind,ref_id,body,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",
-		).run(r.push_id, r.device_id, r.kind, r.ref_id, r.body, r.created_at, r.expires_at);
+				"INSERT OR IGNORE INTO push_outbox(push_id,device_id,kind,ref_id,body,created_at,expires_at) VALUES (?,?,?,?,?,?,?)",
+			).run(row.push_id, row.device_id, row.kind, row.ref_id, row.body, row.created_at, row.expires_at);
+		});
+		this.insertTx(r);
+	}
+	deleteForDevice(deviceId: string): number {
+		return stmt(this.db, "DELETE FROM push_outbox WHERE device_id=?").run(deviceId).changes;
 	}
 	ack(pushId: string, deviceId: string, now: number): boolean {
 		return (

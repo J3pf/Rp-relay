@@ -1,10 +1,11 @@
-import { X509Certificate } from "node:crypto";
+import { createPrivateKey, X509Certificate } from "node:crypto";
 import { accessSync, constants, existsSync, readFileSync, statfsSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { listBackups } from "../backup/index.js";
 import { adminTokenPath, backupsDir, blobsDir, configPath, dbPath, loadConfig } from "../config.js";
-import { openDb } from "../db/index.js";
-import { currentVersion, readMigrations } from "../db/migrate.js";
-import { isFileTls } from "../tls/index.js";
+import { type DB, openDb } from "../db/index.js";
+import { currentVersion, pendingMigrations, readMigrations } from "../db/migrate.js";
+import { isFileTls, validateTlsPair } from "../tls/index.js";
 import { isLoopbackHost } from "../util/loopback.js";
 import { DAY, HOUR } from "../util/time.js";
 import { c } from "./util.js";
@@ -82,23 +83,26 @@ export async function runDoctor(opts: { fetchImpl?: typeof fetch } = {}): Promis
 			const m = checkFileMode(f.path);
 			if (m?.lax) laxDb.push({ label: f.label, mode: m.mode });
 		}
+		let db: DB | undefined;
 		try {
-			const db = openDb(dbFile, { readonly: true });
+			db = openDb(dbFile, { readonly: true });
 			const q = db.pragma("quick_check") as { quick_check: string }[];
 			const res = q.map((r) => r.quick_check).join("; ");
 			const cur = currentVersion(db);
+			const pending = pendingMigrations(db);
 			const latest = Math.max(...readMigrations().map((m) => m.version));
-			db.close();
 			if (res !== "ok") add("Base de datos", "fail", `quick_check: ${res}`);
-			else if (cur < latest)
+			else if (pending.length > 0)
 				add(
 					"Base de datos",
 					"warn",
-					`esquema v${cur}, hay migraciones pendientes hasta v${latest} (se aplican al arrancar)`,
+					`esquema v${cur}, hay ${pending.length} migración(es) pendiente(s) hasta v${latest} (se aplican al arrancar)`,
 				);
 			else add("Base de datos", "ok", `quick_check ok, esquema v${cur}`);
 		} catch (e) {
 			add("Base de datos", "fail", (e as Error).message);
+		} finally {
+			db?.close();
 		}
 		add(
 			"Permisos de BD",
@@ -161,7 +165,10 @@ export async function runDoctor(opts: { fetchImpl?: typeof fetch } = {}): Promis
 	else {
 		try {
 			const pem = readFileSync(config.apns.keyFile, "utf8");
-			if (!pem.includes("PRIVATE KEY")) throw new Error("el archivo .p8 no contiene una PRIVATE KEY válida");
+			const keyObj = createPrivateKey(pem);
+			if (keyObj.asymmetricKeyType !== "ec" || keyObj.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+				throw new Error("la clave APNs .p8 debe ser EC P-256 (ES256)");
+			}
 			const apnsMode = checkFileMode(config.apns.keyFile);
 			add(
 				"APNs",
@@ -176,22 +183,81 @@ export async function runDoctor(opts: { fetchImpl?: typeof fetch } = {}): Promis
 	// TLS
 	if (config.tls) {
 		if (isFileTls(config.tls)) {
+			let certBuf: Buffer | null = null;
 			try {
-				const exp = new X509Certificate(readFileSync(config.tls.cert)).validToDate;
+				certBuf = readFileSync(config.tls.cert);
+				const exp = new X509Certificate(certBuf).validToDate;
 				const days = Math.round((exp.getTime() - Date.now()) / DAY);
 				add("TLS (certificado)", days < 0 ? "fail" : days < 14 ? "warn" : "ok", `caduca en ${days} días`);
 			} catch (e) {
 				add("TLS (certificado)", "fail", (e as Error).message);
 			}
-			const tlsKeyMode = checkFileMode(config.tls.key);
-			if (tlsKeyMode) {
-				add(
-					"TLS (clave)",
-					tlsKeyMode.lax ? "warn" : "ok",
-					tlsKeyMode.lax ? `permisos ${tlsKeyMode.mode.toString(8)}: debería ser 600` : "permisos 600",
-				);
+			if (!existsSync(config.tls.key)) {
+				add("TLS (clave)", "fail", `${config.tls.key} no existe`);
+			} else {
+				try {
+					const keyBuf = readFileSync(config.tls.key);
+					if (certBuf && !validateTlsPair(keyBuf, certBuf)) {
+						add("TLS (clave)", "fail", "la clave privada no coincide con el certificado o es inválida");
+					} else {
+						const tlsKeyMode = checkFileMode(config.tls.key)!;
+						add(
+							"TLS (clave)",
+							tlsKeyMode.lax ? "warn" : "ok",
+							tlsKeyMode.lax ? `permisos ${tlsKeyMode.mode.toString(8)}: debería ser 600` : "permisos 600",
+						);
+					}
+				} catch (e) {
+					add("TLS (clave)", "fail", (e as Error).message);
+				}
 			}
-		} else add("TLS (ACME)", "ok", `dominio ${config.tls.acme.domain}`);
+		} else {
+			const acmeDir = join(config.dataDir, "acme");
+			const certFile = join(acmeDir, "fullchain.pem");
+			const keyFile = join(acmeDir, "domain.key");
+			const accountFile = join(acmeDir, "account.key");
+			if (!existsSync(certFile)) {
+				add("TLS (ACME)", "ok", `dominio ${config.tls.acme.domain} (sin certificado emitido todavía)`);
+			} else {
+				try {
+					const certBuf = readFileSync(certFile);
+					const exp = new X509Certificate(certBuf).validToDate;
+					const days = Math.round((exp.getTime() - Date.now()) / DAY);
+					if (existsSync(keyFile) && !validateTlsPair(readFileSync(keyFile), certBuf)) {
+						add("TLS (ACME)", "fail", `dominio ${config.tls.acme.domain} — domain.key no coincide con fullchain.pem`);
+					} else {
+						add(
+							"TLS (ACME)",
+							days < 0 ? "fail" : days < 14 ? "warn" : "ok",
+							`dominio ${config.tls.acme.domain} — caduca en ${days} días`,
+						);
+					}
+				} catch (e) {
+					add("TLS (ACME)", "fail", `dominio ${config.tls.acme.domain}: ${(e as Error).message}`);
+				}
+			}
+			if (existsSync(certFile) && !existsSync(keyFile)) {
+				add("TLS (ACME claves)", "fail", `${keyFile} no existe`);
+			} else {
+				const acmeKeyFiles = [
+					{ label: "domain.key", path: keyFile },
+					{ label: "account.key", path: accountFile },
+				];
+				const existingKeys = acmeKeyFiles
+					.map((f) => ({ ...f, mode: checkFileMode(f.path) }))
+					.filter((f): f is { label: string; path: string; mode: { mode: number; lax: boolean } } => f.mode !== null);
+				if (existingKeys.length > 0) {
+					const laxKeys = existingKeys.filter((f) => f.mode.lax);
+					add(
+						"TLS (ACME claves)",
+						laxKeys.length > 0 ? "warn" : "ok",
+						laxKeys.length > 0
+							? `${laxKeys.map((f) => `${f.label} (${f.mode.mode.toString(8)})`).join(", ")}: debería ser 600`
+							: "permisos 600",
+					);
+				}
+			}
+		}
 	} else if (config.publicUrl.startsWith("https://") && !isLoopbackHost(config.listen.host)) {
 		add("TLS", "warn", "publicUrl es https pero el relay escucha sin TLS fuera de loopback");
 	}
@@ -217,8 +283,13 @@ export async function runDoctor(opts: { fetchImpl?: typeof fetch } = {}): Promis
 				add("publicUrl alcanzable", "ok", `${config.publicUrl} → relay ${body.version} (${Date.now() - t0} ms)`);
 				const date = res.headers.get("date");
 				if (date) {
-					const skew = Math.abs(Date.now() - new Date(date).getTime()) / 1000;
-					add("Reloj", skew > 60 ? "warn" : "ok", `desfase ≈ ${skew.toFixed(0)} s respecto al servidor HTTP`);
+					const serverMs = Date.parse(date);
+					if (!Number.isFinite(serverMs)) {
+						add("Reloj", "warn", `cabecera HTTP Date inválida (${date})`);
+					} else {
+						const skew = Math.abs(Date.now() - serverMs) / 1000;
+						add("Reloj", skew > 60 ? "warn" : "ok", `desfase ≈ ${skew.toFixed(0)} s respecto al servidor HTTP`);
+					}
 				}
 			} else add("publicUrl alcanzable", "fail", `${config.publicUrl}/healthz respondió HTTP ${res.status}`);
 		} catch (e) {

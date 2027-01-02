@@ -27,16 +27,29 @@ const Limits = Type.Object({
 
 const TrustProxySchema = Type.Union([Type.Boolean(), Type.Integer({ minimum: 0 }), Type.String({ minLength: 1 })]);
 
+const LogLevelSchema = Type.Union(
+	[
+		Type.Literal("fatal"),
+		Type.Literal("error"),
+		Type.Literal("warn"),
+		Type.Literal("info"),
+		Type.Literal("debug"),
+		Type.Literal("trace"),
+		Type.Literal("silent"),
+	],
+	{ default: "info" },
+);
+
 export const ConfigSchema = Type.Object({
 	listen: Type.Object({
 		host: Type.String({ default: "127.0.0.1" }),
 		port: Type.Integer({ minimum: 0, maximum: 65535, default: 8787 }),
 		httpPort: Type.Optional(Type.Integer({ minimum: 0, maximum: 65535 })),
 	}),
-	publicUrl: Type.String({ default: "http://127.0.0.1:8787" }),
+	publicUrl: Type.String({ minLength: 1, default: "http://127.0.0.1:8787" }),
 	dataDir: Type.String({ default: "/var/lib/rp-relay" }),
 	relayName: Type.String({ default: "rp-relay" }),
-	logLevel: Type.String({ default: "info" }),
+	logLevel: LogLevelSchema,
 	profile: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("single-host")])),
 	trustProxy: Type.Optional(TrustProxySchema),
 	fcm: Type.Optional(Type.Object({ serviceAccountFile: Type.String() })),
@@ -96,8 +109,21 @@ function parseBool(raw: string): boolean | undefined {
 	return undefined;
 }
 
+function isPlainObject(v: unknown): v is Json {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+function assertOptionalPlainObject(obj: Json, key: string): void {
+	if (obj[key] !== undefined && !isPlainObject(obj[key])) {
+		throw new Error(`configuración inválida:\n  /${key}: debe ser un objeto`);
+	}
+}
+
 function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	const c: Json = structuredClone(raw);
+	for (const section of ["listen", "backup", "limits", "fcm", "apns", "tls"]) {
+		assertOptionalPlainObject(c, section);
+	}
 	c.listen ??= {};
 	if (env.RP_LISTEN_HOST) c.listen.host = env.RP_LISTEN_HOST;
 	if (env.RP_LISTEN_PORT) c.listen.port = Number(env.RP_LISTEN_PORT);
@@ -105,8 +131,8 @@ function applyEnv(raw: Json, env: NodeJS.ProcessEnv): Json {
 	if (env.RP_PUBLIC_URL) c.publicUrl = env.RP_PUBLIC_URL;
 	if (env.RP_DATA_DIR) c.dataDir = env.RP_DATA_DIR;
 	if (env.RP_RELAY_NAME) c.relayName = env.RP_RELAY_NAME;
-	if (env.LOG_LEVEL) c.logLevel = env.LOG_LEVEL;
-	else if (env.RP_LOG_LEVEL) c.logLevel = env.RP_LOG_LEVEL;
+	if (env.RP_LOG_LEVEL) c.logLevel = env.RP_LOG_LEVEL;
+	else if (env.LOG_LEVEL) c.logLevel = env.LOG_LEVEL;
 	if (env.RP_PROFILE) c.profile = env.RP_PROFILE;
 	if (env.RP_TRUST_PROXY?.trim()) c.trustProxy = parseTrustProxy(env.RP_TRUST_PROXY);
 	if (env.RP_FCM_SERVICE_ACCOUNT_FILE) c.fcm = { serviceAccountFile: env.RP_FCM_SERVICE_ACCOUNT_FILE };
@@ -155,6 +181,9 @@ export const SINGLE_HOST_DEFAULT_DIRECT_PING_MS = 45_000;
 
 /** Normaliza (aplica defaults) y valida un objeto de configuración. */
 export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env): Config {
+	if (raw !== undefined && raw !== null && !isPlainObject(raw)) {
+		throw new Error("configuración inválida:\n  /: debe ser un objeto JSON");
+	}
 	const merged = applyEnv((raw ?? {}) as Json, env);
 	merged.listen ??= {};
 	merged.backup ??= {};
@@ -171,16 +200,32 @@ export function parseConfig(raw: unknown, env: NodeJS.ProcessEnv = process.env):
 		throw new Error(`configuración inválida:\n  ${errs.join("\n  ")}`);
 	}
 	const cfg = cleaned as Config;
-	if (cfg.publicUrl.length > 0) {
-		let parsedUrl: URL;
-		try {
-			parsedUrl = new URL(cfg.publicUrl);
-		} catch {
-			throw new Error(`configuración inválida:\n  /publicUrl: URL inválida (${cfg.publicUrl})`);
-		}
-		if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-			throw new Error(`configuración inválida:\n  /publicUrl: debe usar esquema http: o https: (${cfg.publicUrl})`);
-		}
+	const trimmedPublicUrl = cfg.publicUrl.trim();
+	if (trimmedPublicUrl.length === 0) {
+		throw new Error("configuración inválida:\n  /publicUrl: no puede estar vacía");
+	}
+	let parsedUrl: URL;
+	try {
+		parsedUrl = new URL(trimmedPublicUrl);
+	} catch {
+		throw new Error(`configuración inválida:\n  /publicUrl: URL inválida (${cfg.publicUrl})`);
+	}
+	if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+		throw new Error(`configuración inválida:\n  /publicUrl: debe usar esquema http: o https: (${cfg.publicUrl})`);
+	}
+	if (cfg.limits.maxBufferedBytes > cfg.limits.hardBufferedBytes) {
+		throw new Error("configuración inválida:\n  /limits/maxBufferedBytes: no puede superar hardBufferedBytes");
+	}
+	if (cfg.limits.directPongTimeoutMs >= cfg.limits.directPingMs) {
+		throw new Error("configuración inválida:\n  /limits/directPongTimeoutMs: debe ser menor que directPingMs");
+	}
+	if (
+		cfg.listen.httpPort !== undefined &&
+		cfg.listen.httpPort > 0 &&
+		cfg.listen.port > 0 &&
+		cfg.listen.httpPort === cfg.listen.port
+	) {
+		throw new Error("configuración inválida:\n  /listen/httpPort: no puede coincidir con listen.port");
 	}
 	return cfg;
 }

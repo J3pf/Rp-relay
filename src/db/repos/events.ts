@@ -132,55 +132,67 @@ export class EventsRepo {
 	/** Retención: por antigüedad y por cantidad por agente. Los agentes archivados se conservan hasta un purge explícito. */
 	prune(olderThan: number, perAgent: number): number {
 		this.pruneTx ??= this.db.transaction((olderThanTs: number, limitPerAgent: number) => {
-			// 1. Purge stale-epoch / orphaned event rows first without flagging active snapshots as pruned.
-			let n = stmt(
-				this.db,
-				`DELETE FROM events
-				 WHERE agent_id NOT IN (SELECT id FROM agents WHERE archived_at IS NOT NULL)
-				   AND NOT EXISTS (
-				     SELECT 1 FROM agents a WHERE a.id = events.agent_id AND a.epoch = events.epoch
-				   )`,
-			).run().changes;
-
+			let n = 0;
 			const affected = new Map<string, string>();
-			for (const r of stmt(
-				this.db,
-				`SELECT DISTINCT e.agent_id, e.epoch
-				 FROM events e
-				 JOIN agents a ON a.id = e.agent_id AND a.epoch = e.epoch
-				 WHERE a.archived_at IS NULL AND e.ts < ?`,
-			).all(olderThanTs) as { agent_id: string; epoch: string }[]) {
-				affected.set(r.agent_id, r.epoch);
-			}
-			n += stmt(
-				this.db,
-				`DELETE FROM events
-				 WHERE ts < ?
-				   AND EXISTS (
-				     SELECT 1 FROM agents a
-				     WHERE a.id = events.agent_id AND a.epoch = events.epoch AND a.archived_at IS NULL
-				   )`,
-			).run(olderThanTs).changes;
+			const activeAgents = stmt(this.db, "SELECT id, epoch FROM agents WHERE archived_at IS NULL").all() as {
+				id: string;
+				epoch: string;
+			}[];
 
-			const over = stmt(
-				this.db,
-				`SELECT e.agent_id, e.epoch, COUNT(*) AS c
-				 FROM events e
-				 JOIN agents a ON a.id = e.agent_id AND a.epoch = e.epoch
-				 WHERE a.archived_at IS NULL
-				 GROUP BY e.agent_id, e.epoch
-				 HAVING c > ?`,
-			).all(limitPerAgent) as { agent_id: string; epoch: string; c: number }[];
-			for (const o of over) {
-				affected.set(o.agent_id, o.epoch);
-				n += stmt(
-					this.db,
-					`DELETE FROM events
-					 WHERE agent_id=? AND epoch=? AND seq IN (
-					   SELECT seq FROM events WHERE agent_id=? AND epoch=? ORDER BY seq ASC LIMIT ?
-					 )`,
-				).run(o.agent_id, o.epoch, o.agent_id, o.epoch, o.c - limitPerAgent).changes;
+			// 1. Drive stale-epoch, age, and per-agent count pruning per active agent via PK/index prefix seeks (no full-table scan).
+			for (const { id, epoch } of activeAgents) {
+				n += stmt(this.db, "DELETE FROM events WHERE agent_id=? AND epoch<>?").run(id, epoch).changes;
+				stmt(this.db, "DELETE FROM snapshots WHERE agent_id=? AND epoch<>?").run(id, epoch);
+
+				const ageDeleted = stmt(this.db, "DELETE FROM events WHERE agent_id=? AND epoch=? AND ts<?").run(
+					id,
+					epoch,
+					olderThanTs,
+				).changes;
+				if (ageDeleted > 0) {
+					n += ageDeleted;
+					affected.set(id, epoch);
+				}
+
+				const { c } = stmt(this.db, "SELECT COUNT(*) AS c FROM events WHERE agent_id=? AND epoch=?").get(id, epoch) as {
+					c: number;
+				};
+				if (c > limitPerAgent) {
+					affected.set(id, epoch);
+					n += stmt(
+						this.db,
+						`DELETE FROM events
+						 WHERE agent_id=? AND epoch=? AND seq IN (
+						   SELECT seq FROM events WHERE agent_id=? AND epoch=? ORDER BY seq ASC LIMIT ?
+						 )`,
+					).run(id, epoch, id, epoch, c - limitPerAgent).changes;
+				}
 			}
+
+			// 2. Clean orphaned event rows (agents missing from agents table) via loose index skip-scan over distinct agent_id.
+			const knownAgents = new Set((stmt(this.db, "SELECT id FROM agents").all() as { id: string }[]).map((r) => r.id));
+			const distinctEventAgents = stmt(
+				this.db,
+				`WITH RECURSIVE distinct_agents(agent_id) AS (
+					SELECT MIN(agent_id) FROM events
+					UNION ALL
+					SELECT (SELECT MIN(agent_id) FROM events WHERE agent_id > d.agent_id)
+					FROM distinct_agents d
+					WHERE d.agent_id IS NOT NULL
+				)
+				SELECT agent_id FROM distinct_agents WHERE agent_id IS NOT NULL`,
+			).all() as { agent_id: string }[];
+			for (const { agent_id } of distinctEventAgents) {
+				if (!knownAgents.has(agent_id)) {
+					n += stmt(this.db, "DELETE FROM events WHERE agent_id=?").run(agent_id).changes;
+				}
+			}
+
+			// 3. Clean orphaned snapshots whose agent no longer exists.
+			stmt(
+				this.db,
+				"DELETE FROM snapshots WHERE NOT EXISTS (SELECT 1 FROM agents a WHERE a.id = snapshots.agent_id)",
+			).run();
 
 			for (const [agentId, epoch] of affected) {
 				stmt(

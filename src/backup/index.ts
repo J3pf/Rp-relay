@@ -1,6 +1,17 @@
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from "node:fs";
-import { chmod, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
-import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+import {
+	chmodSync,
+	copyFileSync,
+	existsSync,
+	linkSync,
+	mkdirSync,
+	readdirSync,
+	renameSync,
+	rmSync,
+	statSync,
+} from "node:fs";
+import { chmod, link, mkdir, readdir, rename, rm, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import Database from "better-sqlite3";
 import type { DB } from "../db/index.js";
 import { DAY, HOUR } from "../util/time.js";
@@ -9,35 +20,105 @@ const ORPHAN_TMP_MAX_AGE_MS = HOUR;
 const ORPHAN_TMP_RE = /^rp-.*\.db\.tmp-.+$/;
 
 const stamp = (d: Date) =>
-	`${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}-${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}${String(d.getSeconds()).padStart(2, "0")}`;
+	`${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}-${String(d.getUTCHours()).padStart(2, "0")}${String(d.getUTCMinutes()).padStart(2, "0")}${String(d.getUTCSeconds()).padStart(2, "0")}`;
 
-function nextBackupPath(dir: string, at: Date): string {
-	const base = stamp(at);
-	let target = join(dir, `rp-${base}.db`);
-	let n = 1;
-	while (existsSync(target)) target = join(dir, `rp-${base}-${n++}.db`);
-	return target;
+const tempSuffix = () => `${process.pid}-${randomBytes(6).toString("hex")}`;
+
+function ensureDir700Sync(dir: string): void {
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	try {
+		chmodSync(dir, 0o700);
+	} catch {
+		// non-POSIX or unowned directory
+	}
 }
+
+async function ensureDir700Async(dir: string): Promise<void> {
+	await mkdir(dir, { recursive: true, mode: 0o700 });
+	try {
+		await chmod(dir, 0o700);
+	} catch {
+		// non-POSIX or unowned directory
+	}
+}
+
+function chmod600Sync(file: string): void {
+	try {
+		chmodSync(file, 0o600);
+	} catch {
+		// non-POSIX filesystems
+	}
+}
+
+async function chmod600Async(file: string): Promise<void> {
+	try {
+		await chmod(file, 0o600);
+	} catch {
+		// non-POSIX filesystems
+	}
+}
+
+function commitTempSync(tmp: string, dir: string, at: Date): string {
+	const base = stamp(at);
+	let n = 0;
+	for (;;) {
+		const target = join(dir, n === 0 ? `rp-${base}.db` : `rp-${base}-${n}.db`);
+		n++;
+		try {
+			linkSync(tmp, target);
+			rmSync(tmp, { force: true });
+			return target;
+		} catch (e) {
+			const code = (e as NodeJS.ErrnoException).code;
+			if (code === "EEXIST") continue;
+			if (code === "EPERM" || code === "EXDEV" || code === "ENOTSUP" || code === "ENOSYS") {
+				if (existsSync(target)) continue;
+				renameSync(tmp, target);
+				return target;
+			}
+			throw e;
+		}
+	}
+}
+
+async function commitTempAsync(tmp: string, dir: string, at: Date): Promise<string> {
+	const base = stamp(at);
+	let n = 0;
+	for (;;) {
+		const target = join(dir, n === 0 ? `rp-${base}.db` : `rp-${base}-${n}.db`);
+		n++;
+		try {
+			await link(tmp, target);
+			await rm(tmp, { force: true });
+			return target;
+		} catch (e) {
+			const code = (e as NodeJS.ErrnoException).code;
+			if (code === "EEXIST") continue;
+			if (code === "EPERM" || code === "EXDEV" || code === "ENOTSUP" || code === "ENOSYS") {
+				if (existsSync(target)) continue;
+				await rename(tmp, target);
+				return target;
+			}
+			throw e;
+		}
+	}
+}
+
+const activeBackupsByDb = new WeakMap<DB, Promise<void>>();
 
 /** Copia consistente con `VACUUM INTO` (segura con el relay en marcha, modo WAL). */
 export function backupNow(db: DB, dir: string, at = new Date()): string {
-	mkdirSync(dir, { recursive: true, mode: 0o700 });
-	const target = nextBackupPath(dir, at);
-	const tmp = `${target}.tmp-${process.pid}`;
+	ensureDir700Sync(dir);
+	const tmp = join(dir, `rp-${stamp(at)}.db.tmp-${tempSuffix()}`);
 	rmSync(tmp, { force: true });
 	try {
 		db.prepare("VACUUM INTO ?").run(tmp);
-		try {
-			chmodSync(tmp, 0o600);
-		} catch {
-			// sistemas de archivos sin permisos POSIX
-		}
-		renameSync(tmp, target);
+		chmod600Sync(tmp);
+		return commitTempSync(tmp, dir, at);
 	} catch (e) {
 		rmSync(tmp, { force: true });
 		throw e;
 	}
-	return target;
 }
 
 /** Non-blocking hot SQLite backup using better-sqlite3's incremental async `db.backup()` API. */
@@ -48,38 +129,50 @@ export async function backupNowAsync(
 	opts?: { shouldAbort?: () => boolean },
 ): Promise<string> {
 	if (opts?.shouldAbort?.()) throw new Error("backup aborted");
-	await mkdir(dir, { recursive: true, mode: 0o700 });
-	const target = nextBackupPath(dir, at);
-	const tmp = `${target}.tmp-${process.pid}`;
-	await rm(tmp, { force: true });
-	await rm(`${tmp}-wal`, { force: true });
-	await rm(`${tmp}-shm`, { force: true });
-	try {
-		await db.backup(tmp);
-		if (opts?.shouldAbort?.()) throw new Error("backup aborted");
-		// Normalize copied WAL header to rollback mode so the backup is standalone (no -wal/-shm sidecars on verify/restore).
-		const snapDb = new Database(tmp);
-		try {
-			snapDb.pragma("journal_mode = DELETE");
-		} finally {
-			snapDb.close();
-		}
+	const prev = activeBackupsByDb.get(db);
+	const run = (prev ? prev.catch(() => {}) : Promise.resolve()).then(async () => {
+		if (prev && opts?.shouldAbort?.()) throw new Error("backup aborted");
+		await ensureDir700Async(dir);
+		const tmp = join(dir, `rp-${stamp(at)}.db.tmp-${tempSuffix()}`);
+		await rm(tmp, { force: true });
 		await rm(`${tmp}-wal`, { force: true });
 		await rm(`${tmp}-shm`, { force: true });
-		if (opts?.shouldAbort?.()) throw new Error("backup aborted");
 		try {
-			await chmod(tmp, 0o600);
-		} catch {
-			// non-POSIX filesystems
+			await db.backup(tmp, {
+				progress: () => {
+					if (opts?.shouldAbort?.()) throw new Error("backup aborted");
+					return 100;
+				},
+			});
+			if (opts?.shouldAbort?.()) throw new Error("backup aborted");
+			// Normalize copied WAL header to rollback mode so the backup is standalone (no -wal/-shm sidecars on verify/restore).
+			const snapDb = new Database(tmp);
+			try {
+				snapDb.pragma("journal_mode = DELETE");
+			} finally {
+				snapDb.close();
+			}
+			await rm(`${tmp}-wal`, { force: true });
+			await rm(`${tmp}-shm`, { force: true });
+			if (opts?.shouldAbort?.()) throw new Error("backup aborted");
+			await chmod600Async(tmp);
+			return await commitTempAsync(tmp, dir, at);
+		} catch (e) {
+			await rm(tmp, { force: true }).catch(() => {});
+			await rm(`${tmp}-wal`, { force: true }).catch(() => {});
+			await rm(`${tmp}-shm`, { force: true }).catch(() => {});
+			throw e;
 		}
-		await rename(tmp, target);
-	} catch (e) {
-		await rm(tmp, { force: true }).catch(() => {});
-		await rm(`${tmp}-wal`, { force: true }).catch(() => {});
-		await rm(`${tmp}-shm`, { force: true }).catch(() => {});
-		throw e;
-	}
-	return target;
+	});
+	const tail = run.then(
+		() => undefined,
+		() => undefined,
+	);
+	activeBackupsByDb.set(db, tail);
+	void tail.finally(() => {
+		if (activeBackupsByDb.get(db) === tail) activeBackupsByDb.delete(db);
+	});
+	return run;
 }
 
 export function listBackups(dir: string): { file: string; path: string; mtimeMs: number; size: number }[] {
@@ -204,18 +297,50 @@ export function verifyDb(file: string, opts?: { quick?: boolean }): VerifyResult
  * Restaura una copia sobre `dbFile` (el relay debe estar parado). La base anterior y sus archivos
  * `-wal`/`-shm` se conservan como `<dbFile>.pre-restore-<fecha>` (+ `-wal`/`-shm`).
  */
-export function restoreBackup(backupFile: string, dbFile: string, at = new Date()): { previous: string | null } {
+export function restoreBackup(
+	backupFile: string,
+	dbFile: string,
+	at = new Date(),
+	opts?: { force?: boolean },
+): { previous: string | null } {
+	const backupWal = `${backupFile}-wal`;
+	if (existsSync(backupWal) && statSync(backupWal).size > 0) {
+		throw new Error(
+			"la copia de seguridad tiene un archivo -wal sin checkpoint; haz checkpoint antes de restaurar o usa una copia autocontenida",
+		);
+	}
 	const v = verifyDb(backupFile);
 	if (!v.ok) throw new Error(`la copia no es válida: ${v.detail}`);
 
-	const tmpFile = `${dbFile}.restore-${process.pid}.tmp`;
+	ensureDir700Sync(dirname(dbFile));
+
+	if (existsSync(dbFile) && !opts?.force) {
+		let probe: Database.Database | undefined;
+		try {
+			probe = new Database(dbFile, { fileMustExist: true, timeout: 0 });
+			probe.pragma("busy_timeout = 0");
+			probe.pragma("locking_mode = EXCLUSIVE");
+			probe.exec("BEGIN EXCLUSIVE");
+			probe.exec("ROLLBACK");
+		} catch (e) {
+			const code = (e as { code?: string }).code;
+			if (code === "SQLITE_BUSY" || code === "SQLITE_LOCKED") {
+				throw new Error(
+					`la base de datos está en uso o bloqueada (${(e as Error).message}); detén el relay antes de restaurar o usa --force`,
+				);
+			}
+			if (code !== "SQLITE_NOTADB" && code !== "SQLITE_CORRUPT") {
+				throw e;
+			}
+		} finally {
+			probe?.close();
+		}
+	}
+
+	const tmpFile = `${dbFile}.restore-${tempSuffix()}.tmp`;
 	try {
 		copyFileSync(backupFile, tmpFile);
-		try {
-			chmodSync(tmpFile, 0o600);
-		} catch {
-			// sistemas de archivos sin permisos POSIX
-		}
+		chmod600Sync(tmpFile);
 		const staged = verifyDb(tmpFile);
 		if (!staged.ok) throw new Error(`la base restaurada no pasó la verificación: ${staged.detail}`);
 	} catch (e) {
@@ -250,6 +375,7 @@ export function restoreBackup(backupFile: string, dbFile: string, at = new Date(
 			rmSync(shmFile, { force: true });
 		}
 		renameSync(tmpFile, dbFile);
+		chmod600Sync(dbFile);
 		const after = verifyDb(dbFile);
 		if (!after.ok) throw new Error(`la base restaurada no pasó la verificación: ${after.detail}`);
 	} catch (e) {
