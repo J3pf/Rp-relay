@@ -175,12 +175,31 @@ function edgeNeighbors(edges: Map<string, InternalEdge>): Map<string, Set<string
 	return neighbors;
 }
 
+const WINDOWS_DRIVE_RE = /^[A-Za-z]:(?:\/|$)/;
+
+function normalizeCwd(cwd: string): string {
+	const slashed = cwd.replaceAll("\\", "/");
+	const normalized = posix.normalize(slashed);
+	if (WINDOWS_DRIVE_RE.test(normalized)) {
+		return `${normalized[0]!.toLowerCase()}${normalized.slice(1)}`;
+	}
+	return normalized;
+}
+
 function cwdDepth(cwd: string): number {
-	return posix.normalize(cwd).split("/").filter(Boolean).length;
+	return normalizeCwd(cwd).split("/").filter(Boolean).length;
 }
 
 function isStrictAncestor(parent: string, child: string): boolean {
-	const relative = posix.relative(posix.normalize(parent), posix.normalize(child));
+	const normParent = normalizeCwd(parent);
+	const normChild = normalizeCwd(child);
+	const parentWin = WINDOWS_DRIVE_RE.test(normParent);
+	const childWin = WINDOWS_DRIVE_RE.test(normChild);
+	if (parentWin !== childWin) return false;
+	if (!parentWin && posix.isAbsolute(normParent) !== posix.isAbsolute(normChild)) return false;
+	const p = parentWin ? `/${normParent}` : normParent;
+	const c = childWin ? `/${normChild}` : normChild;
+	const relative = posix.relative(p, c);
 	return (
 		relative !== "" &&
 		relative !== "." &&
@@ -543,16 +562,25 @@ export function buildMeshSnapshot(options: BuildTopologyOptions): MeshSnapshot {
 	}
 
 	const components = connectedComponents(edgeNeighbors(edgesById));
+	const componentByAgent = new Map<string, number>();
+	for (let i = 0; i < components.length; i++) {
+		for (const id of components[i]!) componentByAgent.set(id, i);
+	}
+	const messagesByComponent: TopologyMessage[][] = Array.from({ length: components.length }, () => []);
+	for (const message of messages) {
+		const compIdx = componentByAgent.get(message.fromAgentId);
+		if (compIdx !== undefined && componentByAgent.get(message.toAgentId) === compIdx) {
+			messagesByComponent[compIdx]!.push(message);
+		}
+	}
 	const groups: MeshGroup[] = [];
 	const groupIdByAgent = new Map<string, string>();
 	const roleByAgent = new Map<string, MeshNode["role"]>();
 	const parentByAgent = new Map<string, string | null>();
-	for (const ids of components) {
-		const idSet = new Set(ids);
+	for (let i = 0; i < components.length; i++) {
+		const ids = components[i]!;
 		const members = ids.map((id) => agentsById.get(id)!).filter(Boolean);
-		const componentMessages = messages.filter(
-			(message) => idSet.has(message.fromAgentId) && idSet.has(message.toAgentId),
-		);
+		const componentMessages = messagesByComponent[i]!;
 		const topology = commsGroup(members, componentMessages);
 		groups.push(topology.group);
 		for (const member of members) {

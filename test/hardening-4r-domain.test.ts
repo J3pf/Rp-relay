@@ -272,16 +272,17 @@ describe("4R domain hardening (T4 / S4)", () => {
 		expect(page2.hasMoreOlder).toBe(false);
 		expect(page2.oldestEntryIndex).toBe(0);
 
-		// 3) S-02: HistoryService.build guards hasMoreOlder=false when kept.length===0 && oldestSeq===null && oldestEntryIndex===null
+		// 3) S-02 / S10: HistoryService.build emits a bounded placeholder for a >FRAME_BUDGET persisted event without bricking history
 		const agBigEv = await connectAgent(t, m, "s02-big-ev");
 		t.relay.ctx.repos.events.insert(agBigEv.agentId, agBigEv.hello.epoch, 1, Date.now(), "message_end", {
 			type: "message_end",
 			message: { role: "assistant", content: [{ type: "text", text: "Y".repeat(950_000) }] },
 		});
 		const built = t.relay.ctx.history.build(agBigEv.agentId, null, null, 10);
-		expect(built.events).toHaveLength(0);
-		expect(built.oldestSeq).toBeNull();
-		expect(built.oldestEntryIndex).toBeNull();
+		expect(built.events).toHaveLength(1);
+		expect(built.events[0]!.seq).toBe(1);
+		expect((built.events[0]!.e as any).truncated).toBe(true);
+		expect(built.truncated).toBe(true);
 		expect(built.hasMoreOlder).toBe(false);
 
 		// 4) W-05: agent.history.older beforeCursor propagates result.error when entries is empty and checks epoch post-await

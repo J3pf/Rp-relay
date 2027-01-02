@@ -24,15 +24,7 @@ const MAX_DEVICE_DIRECTORY_ENTRIES = 64;
 
 const ACTIVITY_TOUCH_THROTTLE_MS = 15_000;
 const SEQ_PERSIST_THROTTLE_MS = 1_000;
-const IMMEDIATE_SEQ_EVENT_TYPES = new Set([
-	"message_end",
-	"agent_end",
-	"agent_settled",
-	"turn_end",
-	"compaction_end",
-	"error",
-	"comm",
-]);
+const IMMEDIATE_SEQ_EVENT_TYPES = new Set(["message_end", "agent_settled", "session_compact", "error", "comm"]);
 const ACTIVITY_EVENT_TYPES = new Set([
 	"message_start",
 	"message_delta",
@@ -564,7 +556,9 @@ export class AgentService {
 	}
 
 	onClosed(conn: AgentConn, d: { reason: string }): void {
-		if (d.reason === "pane_closed" && conn.agentId) this.archive(conn.agentId);
+		const { hub } = this.c();
+		if (!conn.agentId || hub.agents.get(conn.agentId) !== conn) return;
+		if (d.reason === "pane_closed") this.archive(conn.agentId);
 	}
 
 	listArchived(args: { machineId?: string | null; before?: number | null; limit?: number } = {}): {
@@ -585,7 +579,8 @@ export class AgentService {
 	purge(agentId: string): void {
 		const { repos, hub, messages, mesh } = this.c();
 		const agent = repos.agents.get(agentId);
-		if (!agent) throw new RelayError("not_found", "agente desconocido");
+		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
+		if (!agent || !machine || machine.revoked_at) throw new RelayError("not_found", "agente desconocido");
 		if (hub.agents.has(agentId)) throw new RelayError("conflict", "no se puede purgar un agente conectado");
 		if (agent.archived_at === null) throw new RelayError("conflict", "solo se puede purgar un agente archivado");
 
@@ -620,7 +615,8 @@ export class AgentService {
 	forget(agentId: string): boolean {
 		const { repos, hub, messages } = this.c();
 		const a = repos.agents.get(agentId);
-		if (!a) return false;
+		const machine = a ? repos.machines.get(a.machine_id) : undefined;
+		if (!a || !machine || machine.revoked_at) return false;
 		if (hub.agents.has(agentId)) return false;
 		if (a.archived_at !== null) {
 			// Ya archivado: olvidarlo otra vez es un no-op idempotente, no un conflicto.

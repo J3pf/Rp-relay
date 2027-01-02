@@ -19,10 +19,16 @@ export type AnswerOutcome =
 
 type ResolvedBy = PromptResolved["by"];
 
+const MAX_ANSWER_REQS = 2_000;
+const ANSWER_REQ_TTL_MS = 15 * MINUTE;
+
 /** Ciclo de vida de los prompts con semántica "primera respuesta gana" (PLAN-RELAY §5.2). */
 export class PromptService {
 	/** Respuestas WS pendientes de `prompt.ack`, para poder avisar si el ack llega con `accepted=false`. */
-	private answerReqs = new Map<string, { conn: AppConn | null; reqId: string | undefined; deviceId: string }>();
+	private answerReqs = new Map<
+		string,
+		{ conn: AppConn | null; reqId: string | undefined; deviceId: string; at: number }
+	>();
 
 	constructor(private c: () => Ctx) {}
 
@@ -120,7 +126,13 @@ export class PromptService {
 			this.c().dispatcher.promptCancelled(promptId, deviceId);
 			return { ok: true, queued: true };
 		}
-		this.answerReqs.set(promptId, { conn: via.conn ?? null, reqId: via.reqId, deviceId });
+		this.answerReqs.delete(promptId);
+		this.answerReqs.set(promptId, { conn: via.conn ?? null, reqId: via.reqId, deviceId, at: Date.now() });
+		while (this.answerReqs.size > MAX_ANSWER_REQS) {
+			const oldest = this.answerReqs.keys().next().value;
+			if (oldest === undefined) break;
+			this.answerReqs.delete(oldest);
+		}
 		const sent = agentConn.send(envelope("prompt.answer", { promptId, answer, deviceId }));
 		if (!sent) {
 			this.answerReqs.delete(promptId);
@@ -243,6 +255,10 @@ export class PromptService {
 	/** Periódico: expira prompts con `expiresAt` vencido y vuelve a notificar los `danger=high` abiertos. */
 	sweep(now = Date.now()): { expired: number; repushed: number } {
 		const { repos, dispatcher } = this.c();
+		for (const [id, req] of this.answerReqs) {
+			if (now - req.at > ANSWER_REQ_TTL_MS) this.answerReqs.delete(id);
+			else break;
+		}
 		let expired = 0;
 		for (const row of repos.prompts.expiredOpen(now)) {
 			this.cancelByRelay(row, "timeout");
@@ -277,8 +293,8 @@ export class PromptService {
 	}
 
 	/** Expira respuestas 'answered' sin entregar pasadas `before` y notifica a las apps. */
-	expireStaleAnswered(before: number): number {
-		const rows = this.c().repos.prompts.expireStaleAnswered(before);
+	expireStaleAnswered(before: number, now?: number): number {
+		const rows = this.c().repos.prompts.expireStaleAnswered(before, now);
 		for (const row of rows) {
 			this.afterClose(row, "timeout", null, null);
 		}

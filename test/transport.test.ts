@@ -100,7 +100,7 @@ describe("transporte long-poll (plugin tras proxy corporativo)", () => {
 		await send(m, [env("agent.hello", hello)]);
 		await poll(m, hello.agentId, hello.instance, 100);
 		const r = await send(m, [env("agent.status", { status: "dormido" }, { id: "X1" })]);
-		expect(r.json.accepted).toBe(1); // aceptado para procesar…
+		expect(r.json).toMatchObject({ ok: true, accepted: 0, rejected: 1 }); // rechazado por esquema inválido…
 		const e = (await poll(m, hello.agentId, hello.instance, 500)).json.messages[0];
 		expect(e).toMatchObject({ t: "error", re: "X1", d: { code: "bad_request" } }); // …pero el error vuelve por poll
 		expect((await send(m, [{ nada: true }])).json.rejected).toBe(1);

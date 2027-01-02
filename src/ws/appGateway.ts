@@ -33,6 +33,8 @@ import { MINUTE } from "../util/time.js";
 import { type AppConn, bindWsGateway, startHeartbeat, validateGatewayEnvelope, WsConn } from "./conn.js";
 
 const TOUCH_EVERY_MS = 5 * MINUTE;
+/** Explicit allowlist of inbound app envelopes permitted on background `mode=direct` sockets. */
+const DIRECT_MODE_ALLOWED_TYPES = new Set(["app.hello", "app.state", "push.ack", "prompt.answer"]);
 
 class WsAppConn extends WsConn implements AppConn {
 	readonly id = ulid();
@@ -65,7 +67,7 @@ export class AppSession {
 
 	touch(): void {
 		const now = Date.now();
-		if (now - this.lastTouch > TOUCH_EVERY_MS) {
+		if (now - this.lastTouch >= TOUCH_EVERY_MS) {
 			this.lastTouch = now;
 			this.c().repos.devices.touch(this.device.id, now);
 		}
@@ -88,6 +90,7 @@ export class AppSession {
 		) {
 			return;
 		}
+		if (this.helloDone) this.touch();
 		try {
 			this.dispatch(env);
 		} catch (e) {
@@ -121,8 +124,14 @@ export class AppSession {
 	private dispatch(env: Envelope): void {
 		const ctx = this.c();
 		const { repos, hub, summaries, history, messages, prompts, dispatcher, hosts, agents, config } = ctx;
+		if (this.conn.mode === "direct" && !DIRECT_MODE_ALLOWED_TYPES.has(env.t)) {
+			throw new RelayError("bad_request", `el canal directo no admite ${env.t}`);
+		}
 		switch (env.t) {
 			case "app.hello": {
+				if (this.helloDone) {
+					throw new RelayError("bad_request", "app.hello ya fue enviado en esta conexión");
+				}
 				const d = env.d as Static<typeof AppHello>;
 				if (repos.devices.get(this.device.id)?.revoked_at) {
 					this.conn.send(errorEnvelope(ErrorCode.Unauthorized, "dispositivo revocado", env.id));
@@ -174,8 +183,6 @@ export class AppSession {
 			}
 			case "agent.subscribe": {
 				const d = env.d as Static<typeof AgentSubscribe>;
-				if (this.conn.mode === "direct")
-					throw new RelayError("bad_request", "el canal directo no admite suscripciones");
 				const a = repos.agents.get(d.agentId);
 				const m = a ? repos.machines.get(a.machine_id) : undefined;
 				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
@@ -188,8 +195,6 @@ export class AppSession {
 			}
 			case "agent.history.older": {
 				const d = env.d as Static<typeof AgentHistoryOlder>;
-				if (this.conn.mode === "direct")
-					throw new RelayError("bad_request", "el canal directo no admite historial paginado");
 				if (typeof d.beforeCursor === "string" && d.beforeCursor.length > 0) {
 					history
 						.buildEarlierPage(this.device.id, {
@@ -227,8 +232,6 @@ export class AppSession {
 			}
 			case "mesh.subscribe": {
 				const d = env.d as Static<typeof MeshSubscribe>;
-				if (this.conn.mode === "direct")
-					throw new RelayError("bad_request", "el canal directo no admite suscripciones");
 				const snapshot = ctx.mesh.subscribe(this.conn, d.machineId ?? null);
 				this.reply(env, "mesh.snapshot", snapshot);
 				return;
@@ -247,8 +250,6 @@ export class AppSession {
 				return;
 			}
 			case "agent.control": {
-				if (this.conn.mode === "direct")
-					throw new RelayError("bad_request", "el canal directo no admite control de agente");
 				const d = env.d as Static<typeof AppAgentControl>;
 				messages
 					.control(this.device.id, d, { appConnId: this.conn.id })
@@ -309,7 +310,8 @@ export class AppSession {
 			case "agent.forget": {
 				const d = env.d as Static<typeof AgentRef>;
 				const a = repos.agents.get(d.agentId);
-				if (!a) throw new RelayError("not_found", "agente desconocido");
+				const m = a ? repos.machines.get(a.machine_id) : undefined;
+				if (!a || !m || m.revoked_at) throw new RelayError("not_found", "agente desconocido");
 				if (!agents.forget(d.agentId)) throw new RelayError("conflict", "no se puede olvidar un agente conectado");
 				this.reply(env, "ack");
 				return;

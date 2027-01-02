@@ -219,15 +219,63 @@ function takeTailEntries(
 	};
 }
 
+/**
+ * Constructs a bounded placeholder copy of an oversized persisted `EventRow` so history loading and
+ * backward pagination never brick when a single stored event exceeds `FRAME_BUDGET`.
+ */
+export function buildBoundedEventRow(row: EventRow, maxBytes = FRAME_BUDGET): EventRow {
+	const safeType = typeof row.type === "string" && row.type.length > 0 ? row.type.slice(0, 64) : "unknown";
+	let role: string | undefined;
+	if (safeType === "message_end") {
+		try {
+			const parsed = JSON.parse(row.payload) as { message?: { role?: unknown } };
+			if (typeof parsed?.message?.role === "string" && parsed.message.role.length > 0) {
+				role = parsed.message.role.slice(0, 64);
+			}
+		} catch {
+			// ignore malformed oversized payload
+		}
+	}
+	const placeholder: Record<string, unknown> = {
+		type: safeType,
+		truncated: true,
+		...(safeType === "message_end"
+			? {
+					message: {
+						...(role ? { role } : {}),
+						truncated: true,
+						content: [{ type: "text", text: "[contenido truncado por tamaño]" }],
+					},
+				}
+			: { text: "[contenido truncado por tamaño]" }),
+	};
+	let payload = JSON.stringify(placeholder);
+	if (Buffer.byteLength(payload, "utf8") + EVENT_ROW_OVERHEAD_BYTES > maxBytes) {
+		payload = JSON.stringify({ type: safeType, truncated: true });
+	}
+	return {
+		...row,
+		type: safeType,
+		payload,
+	};
+}
+
 function takeBudgetedEvents(
 	rows: Iterable<EventRow>,
 	limit: number,
 	byteBudget: number,
-): { kept: EventRow[]; eventBytes: number; overflowed: boolean; rowsBudgetExceeded: boolean } {
+): {
+	kept: EventRow[];
+	eventBytes: number;
+	overflowed: boolean;
+	rowsBudgetExceeded: boolean;
+	boundedPlaceholderUsed: boolean;
+} {
 	const keptDesc: EventRow[] = [];
 	let eventBytes = 0;
 	let overflowed = false;
 	let rowsBudgetExceeded = false;
+	let boundedPlaceholderUsed = false;
 	let singleOversizeKept = false;
 	let seenRows = 0;
 	for (const row of rows) {
@@ -242,9 +290,16 @@ function takeBudgetedEvents(
 		}
 		const rowSize = Buffer.byteLength(row.payload, "utf8") + EVENT_ROW_OVERHEAD_BYTES;
 		if (ENVELOPE_BASE_BYTES + eventBytes + rowSize > byteBudget) {
-			if (keptDesc.length === 0 && ENVELOPE_BASE_BYTES + rowSize <= FRAME_BUDGET) {
-				keptDesc.push(row);
-				eventBytes += rowSize;
+			if (keptDesc.length === 0) {
+				if (ENVELOPE_BASE_BYTES + rowSize <= FRAME_BUDGET) {
+					keptDesc.push(row);
+					eventBytes += rowSize;
+				} else {
+					const bounded = buildBoundedEventRow(row, Math.max(256, FRAME_BUDGET - ENVELOPE_BASE_BYTES));
+					keptDesc.push(bounded);
+					eventBytes += Buffer.byteLength(bounded.payload, "utf8") + EVENT_ROW_OVERHEAD_BYTES;
+					boundedPlaceholderUsed = true;
+				}
 				singleOversizeKept = true;
 				continue;
 			}
@@ -255,7 +310,7 @@ function takeBudgetedEvents(
 		eventBytes += rowSize;
 	}
 	keptDesc.reverse();
-	return { kept: keptDesc, eventBytes, overflowed, rowsBudgetExceeded };
+	return { kept: keptDesc, eventBytes, overflowed, rowsBudgetExceeded, boundedPlaceholderUsed };
 }
 
 function parseEventRows(rows: EventRow[]): { seq: number; ts: number; e: unknown }[] {
@@ -293,7 +348,7 @@ export class HistoryService {
 				sinceSeq >= latestSeq);
 		const from = canResume ? sinceSeq! : snapMeta ? snapMeta.seq : 0;
 
-		const { kept, eventBytes, overflowed, rowsBudgetExceeded } = takeBudgetedEvents(
+		const { kept, eventBytes, overflowed, rowsBudgetExceeded, boundedPlaceholderUsed } = takeBudgetedEvents(
 			repos.events.iterateLatest(agentId, cur, from, limit + 1),
 			limit,
 			byteBudget,
@@ -301,7 +356,10 @@ export class HistoryService {
 
 		let entries: Entry[] = [];
 		let truncated =
-			Boolean(snapMeta && !canResume && (snapMeta.truncated || snapPruned)) || overflowed || rowsBudgetExceeded;
+			Boolean(snapMeta && !canResume && (snapMeta.truncated || snapPruned)) ||
+			overflowed ||
+			rowsBudgetExceeded ||
+			boundedPlaceholderUsed;
 		let hasMoreOlder = overflowed || rowsBudgetExceeded;
 		let oldestSeq: number | null = kept.length > 0 ? kept[0]!.seq : null;
 		let oldestEntryIndex: number | null = null;

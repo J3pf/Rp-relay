@@ -153,6 +153,10 @@ export class HostService {
 	removeApp(conn: AppConn): void {
 		for (const [id, p] of this.pending) {
 			if (p.conn !== conn) continue;
+			if (p.requestType === "host.spawn" && p.initialPrompt) {
+				p.conn = undefined;
+				continue;
+			}
 			clearTimeout(p.timer);
 			if (p.signal && p.onAbort) p.signal.removeEventListener("abort", p.onAbort);
 			this.pending.delete(id);
@@ -289,6 +293,43 @@ export class HostService {
 			if (typeof body.subagentId === "string") body.subagentId = body.subagentId.trim();
 		}
 
+		if (env.t === "host.gentle_bots") {
+			const action = typeof body.action === "string" ? body.action : "";
+			const hasNonEmpty = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+			if (action === "create") {
+				if (!hasNonEmpty(body.name)) return void reply(ErrorCode.BadRequest, "name es obligatorio para create");
+				if (!hasNonEmpty(body.cwd)) return void reply(ErrorCode.BadRequest, "cwd es obligatorio para create");
+			}
+			const requiresBotId =
+				action === "delete" ||
+				action === "list_assignments" ||
+				action === "submit_assignment" ||
+				action === "start_assignment" ||
+				action === "list_replies" ||
+				action === "append_reply" ||
+				action === "get_daily" ||
+				action === "set_daily";
+			if (requiresBotId && !hasNonEmpty(body.botId)) {
+				return void reply(ErrorCode.BadRequest, `botId es obligatorio para ${action}`);
+			}
+			const requiresAssignmentId =
+				action === "start_assignment" || action === "list_replies" || action === "append_reply";
+			if (requiresAssignmentId && !hasNonEmpty(body.assignmentId)) {
+				return void reply(ErrorCode.BadRequest, `assignmentId es obligatorio para ${action}`);
+			}
+			const requiresText =
+				action === "submit_assignment" ||
+				action === "append_reply" ||
+				(action === "set_daily" && body.enabled !== false);
+			if (requiresText && !hasNonEmpty(body.text)) {
+				return void reply(ErrorCode.BadRequest, `text es obligatorio para ${action}`);
+			}
+			if (typeof body.botId === "string") body.botId = body.botId.trim();
+			if (typeof body.assignmentId === "string") body.assignmentId = body.assignmentId.trim();
+			if (typeof body.name === "string") body.name = body.name.trim();
+			if (typeof body.cwd === "string") body.cwd = body.cwd.trim();
+		}
+
 		this.dispatchPending({
 			machineId,
 			t: env.t,
@@ -374,7 +415,7 @@ export class HostService {
 	onHostReply(conn: HostConn, env: Envelope): void {
 		if (!env.re) return;
 		const p = this.pending.get(env.re);
-		if (!p || p.machineId !== conn.machineId) return;
+		if (!p || p.machineId !== conn.machineId || p.hostConn !== conn) return;
 		clearTimeout(p.timer);
 		if (p.signal && p.onAbort) p.signal.removeEventListener("abort", p.onAbort);
 		this.pending.delete(env.re);

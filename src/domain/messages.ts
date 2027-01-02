@@ -246,6 +246,8 @@ export class MessageService {
 		string,
 		{
 			agentId: string;
+			action: AgentControlAction;
+			redacted: boolean;
 			appConnId?: string;
 			resolve: (r: AgentControlResult) => void;
 			reject: (e: Error) => void;
@@ -272,7 +274,8 @@ export class MessageService {
 	async send(deviceId: string, m: SendUserMessage): Promise<UserMessageAck> {
 		const { repos, hub, config } = this.c();
 		const agent = repos.agents.get(m.agentId);
-		if (!agent) throw new RelayError("not_found", "agente desconocido");
+		const machine = agent ? repos.machines.get(agent.machine_id) : undefined;
+		if (!agent || !machine || machine.revoked_at) throw new RelayError("not_found", "agente desconocido");
 		const perAgent = this.done.get(m.agentId);
 		const cached = perAgent?.get(m.clientMsgId);
 		if (cached) {
@@ -290,13 +293,21 @@ export class MessageService {
 			throw new RelayError("conflict", "demasiados mensajes en curso");
 		}
 
-		for (const att of m.attachments ?? []) {
-			const blob = repos.blobs.get(att.blobId);
-			if (!blob || blob.expires_at <= Date.now())
-				throw new RelayError("not_found", `adjunto ${att.blobId} no existe o caducó`);
-			if (blob.uploaded_by !== deviceId)
-				throw new RelayError("unauthorized", `no tienes permisos sobre el adjunto ${att.blobId}`);
-			repos.blobs.grant(att.blobId, agent.machine_id);
+		const attachments = m.attachments ?? [];
+		if (attachments.length > 0) {
+			const now = Date.now();
+			repos.db.transaction(() => {
+				for (const att of attachments) {
+					const blob = repos.blobs.get(att.blobId);
+					if (!blob || blob.expires_at <= now)
+						throw new RelayError("not_found", `adjunto ${att.blobId} no existe o caducó`);
+					if (blob.uploaded_by !== deviceId)
+						throw new RelayError("unauthorized", `no tienes permisos sobre el adjunto ${att.blobId}`);
+				}
+				for (const att of attachments) {
+					repos.blobs.grant(att.blobId, agent.machine_id);
+				}
+			})();
 		}
 
 		const p = new Promise<UserMessageAck>((resolve, reject) => {
@@ -309,21 +320,26 @@ export class MessageService {
 			this.waiters.set(k, { agentId: m.agentId, resolve, reject, timer });
 		});
 		this.pending.set(k, p);
-		const ok = conn.send(
-			envelope(
-				"user.message",
-				{
-					clientMsgId: m.clientMsgId,
-					deviceId,
-					text: m.text,
-					attachments: m.attachments ?? [],
-					delivery: m.delivery ?? "auto",
-					method: m.method ?? "auto",
-					asCommand: m.asCommand ?? false,
-				},
-				{ id: ulid() },
-			),
-		);
+		let ok = false;
+		try {
+			ok = conn.send(
+				envelope(
+					"user.message",
+					{
+						clientMsgId: m.clientMsgId,
+						deviceId,
+						text: m.text,
+						attachments,
+						delivery: m.delivery ?? "auto",
+						method: m.method ?? "auto",
+						asCommand: m.asCommand ?? false,
+					},
+					{ id: ulid() },
+				),
+			);
+		} catch {
+			ok = false;
+		}
 		if (!ok) {
 			const w = this.waiters.get(k);
 			if (w) clearTimeout(w.timer);
@@ -371,7 +387,13 @@ export class MessageService {
 		const { hub } = this.c();
 		const conn = hub.agents.get(agentId);
 		if (!conn) throw new RelayError("agent_offline", "el agente no está conectado");
-		if (!conn.send(envelope("agent.abort", {}))) {
+		let ok = false;
+		try {
+			ok = conn.send(envelope("agent.abort", {}));
+		} catch {
+			ok = false;
+		}
+		if (!ok) {
 			throw new RelayError("agent_offline", "no se pudo enviar la señal de abortar al agente");
 		}
 	}
@@ -412,6 +434,8 @@ export class MessageService {
 			timer.unref();
 			this.controlWaiters.set(k, {
 				agentId: req.agentId,
+				action: req.action,
+				redacted: agent.redacted === 1,
 				...(opts.appConnId ? { appConnId: opts.appConnId } : {}),
 				resolve,
 				reject,
@@ -419,18 +443,23 @@ export class MessageService {
 			});
 		});
 
-		const ok = conn.send(
-			envelope(
-				"agent.control",
-				{
-					reqId,
-					deviceId,
-					action: req.action,
-					...normalizedFields,
-				},
-				{ id: ulid() },
-			),
-		);
+		let ok = false;
+		try {
+			ok = conn.send(
+				envelope(
+					"agent.control",
+					{
+						reqId,
+						deviceId,
+						action: req.action,
+						...normalizedFields,
+					},
+					{ id: ulid() },
+				),
+			);
+		} catch {
+			ok = false;
+		}
 		if (!ok) {
 			const w = this.controlWaiters.get(k);
 			if (w) clearTimeout(w.timer);
@@ -449,6 +478,35 @@ export class MessageService {
 		if (!w) return;
 		this.controlWaiters.delete(k);
 		clearTimeout(w.timer);
+		if (result.action !== w.action) {
+			this.c().log.warn(
+				{ agentId, reqId: result.reqId, expectedAction: w.action, gotAction: result.action },
+				"respuesta de control del agente con acción inesperada",
+			);
+			w.reject(new RelayError("internal", "respuesta de control del agente no coincide con la acción solicitada"));
+			return;
+		}
+		const isRedacted = w.redacted || this.c().repos.agents.get(agentId)?.redacted === 1;
+		if (isRedacted) {
+			const {
+				profileEditor: _profileEditor,
+				profileSave: _profileSave,
+				sessions: _sessions,
+				jobOutput: _jobOutput,
+				changeDiff: _changeDiff,
+				subagentThread: _subagentThread,
+				queue: _queue,
+				agy,
+				...rest
+			} = result;
+			const sanitized: AgentControlResult = {
+				...rest,
+				...(agy !== undefined ? { agy: { ...agy, conversationTitle: null } } : {}),
+				agentId,
+			};
+			w.resolve(sanitized);
+			return;
+		}
 		w.resolve({ ...result, agentId });
 	}
 
@@ -494,18 +552,23 @@ export class MessageService {
 			});
 		});
 
-		const ok = conn.send(
-			envelope(
-				"agent.history.earlier",
-				{
-					reqId,
-					deviceId,
-					beforeCursor: opts.beforeCursor,
-					limit,
-				},
-				{ id: ulid() },
-			),
-		);
+		let ok = false;
+		try {
+			ok = conn.send(
+				envelope(
+					"agent.history.earlier",
+					{
+						reqId,
+						deviceId,
+						beforeCursor: opts.beforeCursor,
+						limit,
+					},
+					{ id: ulid() },
+				),
+			);
+		} catch {
+			ok = false;
+		}
 		if (!ok) {
 			const w = this.earlierHistoryWaiters.get(k);
 			if (w) clearTimeout(w.timer);

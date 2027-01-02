@@ -254,6 +254,13 @@ export class MeshService {
 		const sender = repos.agents.get(senderId);
 		const receiver = repos.agents.get(receiverId);
 		if (!sender && !receiver) return;
+		const isMachineActive = (machineId: string): boolean => {
+			const m = repos.machines.get(machineId);
+			return Boolean(m && !m.revoked_at);
+		};
+		if (!isMachineActive(comm.machine_id)) return;
+		if (sender && !isMachineActive(sender.machine_id)) return;
+		if (receiver && !isMachineActive(receiver.machine_id)) return;
 
 		const now = Date.now();
 		this.pruneSeen(now);

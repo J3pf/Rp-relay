@@ -20,6 +20,17 @@ export interface PreparedCommEvent {
 	commInput?: CommInput;
 }
 
+function activeMachineState(ctx: Ctx): { activeMachineIds: Set<string>; activeAgents: AgentRow[] } {
+	const activeMachineIds = new Set(
+		ctx.repos.machines
+			.list()
+			.filter((m) => !m.revoked_at)
+			.map((m) => m.id),
+	);
+	const activeAgents = ctx.repos.agents.list().filter((a) => activeMachineIds.has(a.machine_id));
+	return { activeMachineIds, activeAgents };
+}
+
 function resolveCommPeer(
 	ctx: Ctx,
 	agentId: string,
@@ -63,11 +74,11 @@ export function prepareCommEvent(
 		const emitterRedacted = repos.agents.get(agentId)?.redacted === 1;
 		return { event: emitterRedacted ? { ...e, text: null } : e };
 	}
-	const allAgents = repos.agents.list();
-	const peerAgentId = resolveCommPeer(ctx, agentId, conn.machineId, comm, allAgents);
-	const emitterAgent = allAgents.find((a) => a.id === agentId) ?? repos.agents.get(agentId);
+	const { activeAgents } = activeMachineState(ctx);
+	const peerAgentId = resolveCommPeer(ctx, agentId, conn.machineId, comm, activeAgents);
+	const emitterAgent = activeAgents.find((a) => a.id === agentId) ?? repos.agents.get(agentId);
 	const peerAgent = peerAgentId
-		? (allAgents.find((a) => a.id === peerAgentId) ?? repos.agents.get(peerAgentId))
+		? (activeAgents.find((a) => a.id === peerAgentId) ?? repos.agents.get(peerAgentId))
 		: undefined;
 	const shouldRedact = emitterAgent?.redacted === 1 || peerAgent?.redacted === 1;
 	const sanitizedEvent: EventPayload = shouldRedact ? { ...e, text: null } : e;
@@ -99,12 +110,15 @@ export function prepareCommEvent(
 /** Retroactively links unresolved comms once a matching peer agent connects or renames its session. */
 export function resolveUnresolvedComms(ctx: Ctx, target?: AgentRow): void {
 	const { repos } = ctx;
+	const { activeMachineIds, activeAgents } = activeMachineState(ctx);
+	if (target && !activeMachineIds.has(target.machine_id)) return;
 	const unresolved = repos.comms.listUnresolved(Date.now() - DAY, UNRESOLVED_COMM_LIMIT);
 	if (unresolved.length === 0) return;
-	const matching = target ? unresolved.filter((comm) => commMayMatchAgent(comm, target)) : unresolved;
+	const matching = (target ? unresolved.filter((comm) => commMayMatchAgent(comm, target)) : unresolved).filter((comm) =>
+		activeMachineIds.has(comm.machine_id),
+	);
 	if (matching.length === 0) return;
-	const allAgents = repos.agents.list();
-	const agentsById = new Map(allAgents.map((agent) => [agent.id, agent]));
+	const agentsById = new Map(activeAgents.map((agent) => [agent.id, agent]));
 	const replyCache = new Map<string, CommRow | undefined>();
 	const updates: { agentId: string; commId: string; peerAgentId: string; shouldRedact: boolean }[] = [];
 	for (const comm of matching) {
@@ -117,13 +131,13 @@ export function resolveUnresolvedComms(ctx: Ctx, target?: AgentRow): void {
 				ref: comm.peer_ref,
 				cwd: comm.peer_cwd,
 			},
-			allAgents,
+			activeAgents,
 		);
 		if (!peerAgentId && comm.reply_to) {
 			if (!replyCache.has(comm.reply_to)) {
 				replyCache.set(comm.reply_to, repos.comms.findByMessageId(comm.reply_to));
 			}
-			peerAgentId = resolvePeerAgentIdFromReply(comm.agent_id, replyCache.get(comm.reply_to), allAgents);
+			peerAgentId = resolvePeerAgentIdFromReply(comm.agent_id, replyCache.get(comm.reply_to), activeAgents);
 		}
 		if (peerAgentId) {
 			const shouldRedact = agentsById.get(peerAgentId)?.redacted === 1 || agentsById.get(comm.agent_id)?.redacted === 1;

@@ -141,6 +141,14 @@ export class WsConn implements Conn {
 	}
 }
 
+/** Normalizes `ws` message `RawData` (`Buffer | ArrayBuffer | Buffer[]`) into a contiguous `Buffer`. */
+export function normalizeWsData(data: Buffer | ArrayBuffer | Buffer[] | ArrayBufferView): Buffer {
+	if (Buffer.isBuffer(data)) return data;
+	if (Array.isArray(data)) return Buffer.concat(data);
+	if (ArrayBuffer.isView(data)) return Buffer.from(data.buffer, data.byteOffset, data.byteLength);
+	return Buffer.from(data);
+}
+
 export function bindWsGateway(opts: {
 	socket: WebSocket;
 	conn: WsConn;
@@ -189,12 +197,9 @@ export function bindWsGateway(opts: {
 			opts.conn.close(CloseCode.InvalidFrame, "binary frame");
 			return;
 		}
-		const frameBytes = Buffer.isBuffer(data)
-			? data.length
-			: Array.isArray(data)
-				? data.reduce((sum, chunk) => sum + chunk.length, 0)
-				: data.byteLength;
-		const parsed = parseFrame(data as Buffer);
+		const buf = normalizeWsData(data);
+		const frameBytes = buf.length;
+		const parsed = parseFrame(buf);
 		if (!parsed.ok) {
 			opts.conn.send(
 				errorEnvelope(parsed.reason === "too_large" ? ErrorCode.TooLarge : ErrorCode.BadRequest, parsed.message),

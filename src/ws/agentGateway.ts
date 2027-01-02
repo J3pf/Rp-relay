@@ -20,6 +20,8 @@ import { MINUTE } from "../util/time.js";
 import { type AgentConn, bindWsGateway, startHeartbeat, validateGatewayEnvelope, WsConn } from "./conn.js";
 import { LongPollConn } from "./longpoll.js";
 
+export type AgentHandleOutcome = "accepted" | "rejected" | "closed";
+
 /** Máquina de estados del protocolo plugin → relay; la comparten el transporte WS y el long-poll. */
 export class AgentSession {
 	private helloDone = false;
@@ -33,8 +35,8 @@ export class AgentSession {
 		return this.helloDone;
 	}
 
-	/** Procesa un sobre ya parseado. Devuelve false si la sesión ya estaba cerrada. */
-	handle(env: Envelope, frameBytes?: number): boolean {
+	/** Processes a parsed envelope, distinguishing accepted frames from schema-invalid/errored or closed sessions. */
+	handle(env: Envelope, frameBytes?: number): AgentHandleOutcome {
 		const { log } = this.c();
 		const check = validateGatewayEnvelope({
 			conn: this.conn,
@@ -47,7 +49,8 @@ export class AgentSession {
 			logMessage: "plugin → relay",
 			frameBytes,
 		});
-		if (check !== "ok") return check === "invalid";
+		if (check === "closed") return "closed";
+		if (check === "invalid") return "rejected";
 		try {
 			this.dispatch(env);
 		} catch (e) {
@@ -56,8 +59,9 @@ export class AgentSession {
 				"error procesando mensaje del agente",
 			);
 			this.conn.send(errorEnvelope(ErrorCode.Internal, "error interno", env.id));
+			return this.conn.closed ? "closed" : "rejected";
 		}
-		return !this.conn.closed;
+		return this.conn.closed ? "closed" : "accepted";
 	}
 
 	private dispatch(env: Envelope): void {
@@ -217,8 +221,8 @@ export class LongPollRegistry {
 				const conn = new LongPollConn(machine.id, this.c().config.limits.hardBufferedBytes);
 				const session = new AgentSession(this.c, conn, machine);
 				const next = { session, conn };
-				session.handle(env);
-				if (session.ready) {
+				const outcome = session.handle(env);
+				if (outcome === "accepted" && session.ready) {
 					const prev = this.sessions.get(agentId);
 					if (prev && prev !== next) prev.conn.close(CloseCode.Replaced, "replaced by newer connection");
 					current = next;
@@ -239,7 +243,7 @@ export class LongPollRegistry {
 				continue;
 			}
 			target.conn.touch();
-			if (target.session.handle(env)) accepted++;
+			if (target.session.handle(env) === "accepted") accepted++;
 			else rejected++;
 		}
 		return { accepted, rejected };
