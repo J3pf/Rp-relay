@@ -686,18 +686,18 @@ describe("4R S1 hardening: hasProxyHeaders helper and HTTP schema bounds (W-19, 
 		expect(okPrefs.status).toBe(200);
 
 		const badPairName = await api(t, "POST", "/v1/pair/codes", dev.deviceToken, {
-			name: "n".repeat(129),
+			name: "n".repeat(81),
 		});
 		expect(badPairName.status).toBe(400);
 
 		const badPairCtx = await api(t, "POST", "/v1/pair/codes", dev.deviceToken, {
-			context: "c".repeat(257),
+			context: "c".repeat(41),
 		});
 		expect(badPairCtx.status).toBe(400);
 
 		const okPair = await api(t, "POST", "/v1/pair/codes", dev.deviceToken, {
-			name: "n".repeat(128),
-			context: "c".repeat(256),
+			name: "n".repeat(80),
+			context: "c".repeat(40),
 		});
 		expect(okPair.status).toBe(200);
 	});

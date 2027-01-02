@@ -54,7 +54,7 @@ export class PreviewService {
 	) {}
 
 	open(deviceId: string, req: HostPreviewOpen): HostPreviewOpened {
-		const { repos, hub, config } = this.c();
+		const { repos, hub, config, log } = this.c();
 		const device = repos.devices.get(deviceId);
 		if (!device || device.revoked_at) {
 			throw new RelayError("unauthorized", "dispositivo no autorizado");
@@ -105,7 +105,40 @@ export class PreviewService {
 		const path = `/preview/${token}/`;
 		const base = config.publicUrl?.trim().replace(/\/+$/, "");
 		const url = base && !isLoopbackUrl(base) ? `${base}${path}` : path;
+		log.info(
+			{
+				audit: "preview.opened",
+				deviceId,
+				machineId: req.machineId,
+				agentId: req.agentId,
+				port: req.port,
+				expiresAt,
+			},
+			"preview session opened",
+		);
 		return { url, path, port: req.port, expiresAt };
+	}
+
+	revokeDevice(deviceId: string): number {
+		let removed = 0;
+		for (const [token, session] of this.sessions) {
+			if (session.deviceId === deviceId) {
+				this.sessions.delete(token);
+				removed++;
+			}
+		}
+		return removed;
+	}
+
+	revokeMachine(machineId: string): number {
+		let removed = 0;
+		for (const [token, session] of this.sessions) {
+			if (session.machineId === machineId) {
+				this.sessions.delete(token);
+				removed++;
+			}
+		}
+		return removed;
 	}
 
 	validate(token: string): PreviewValidation {

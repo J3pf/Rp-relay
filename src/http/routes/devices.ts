@@ -7,7 +7,7 @@ import { RelayError } from "../../util/errors.js";
 import type { HttpAuth } from "../auth.js";
 import type { TypeBoxFastifyInstance } from "../server.js";
 
-const IdParams = Type.Object({ id: Type.String() });
+const IdParams = Type.Object({ id: Type.String({ minLength: 1, maxLength: 64 }) });
 
 const present = (d: DeviceRow, me: string, live: boolean) => ({
 	deviceId: d.id,
@@ -24,15 +24,23 @@ const present = (d: DeviceRow, me: string, live: boolean) => ({
 });
 
 export function registerDevices(app: TypeBoxFastifyInstance, c: () => Ctx, auth: HttpAuth): void {
+	const pushTestLimit = {
+		rateLimit: {
+			max: 10,
+			timeWindow: "1 minute",
+		},
+	};
+
 	app.put("/v1/devices/me/push", { schema: { body: PushChannelReq }, preHandler: auth.device }, async (req) => {
 		const b = req.body;
+		const fcmToken = b.fcmToken === "" ? null : b.fcmToken;
 		const apnsToken = b.apnsToken === "" ? null : b.apnsToken;
 		const apnsEnvironment: "sandbox" | "production" | null | undefined = apnsToken === null ? null : b.apnsEnvironment;
-		c().repos.devices.setPush(req.device!.id, b.fcmToken, b.direct, apnsToken, apnsEnvironment);
+		c().repos.devices.setPush(req.device!.id, fcmToken, b.direct, apnsToken, apnsEnvironment);
 		return { ok: true };
 	});
 
-	app.post("/v1/devices/me/push-test", { preHandler: auth.device }, async (req) => {
+	app.post("/v1/devices/me/push-test", { config: pushTestLimit, preHandler: auth.device }, async (req) => {
 		const results = await c().dispatcher.test(req.device!.id);
 		return { ok: results.some((r) => r.direct !== "off" || r.fcm === "sent" || r.apns === "sent"), results };
 	});
@@ -45,11 +53,15 @@ export function registerDevices(app: TypeBoxFastifyInstance, c: () => Ctx, auth:
 
 	app.get("/v1/devices", { preHandler: auth.device }, async (req) => {
 		const { repos, hub } = c();
-		return { devices: repos.devices.list().map((d) => present(d, req.device!.id, hub.appsOfDevice(d.id).length > 0)) };
+		const connectedDevices = new Set<string>();
+		for (const conn of hub.apps) connectedDevices.add(conn.deviceId);
+		return { devices: repos.devices.list().map((d) => present(d, req.device!.id, connectedDevices.has(d.id))) };
 	});
 
 	app.delete("/v1/devices/:id", { schema: { params: IdParams }, preHandler: auth.device }, async (req) => {
-		if (!c().entities.revokeDevice(req.params.id)) throw new RelayError("not_found", "dispositivo no encontrado");
+		if (!c().entities.revokeDevice(req.params.id, `device:${req.device!.id}`)) {
+			throw new RelayError("not_found", "dispositivo no encontrado");
+		}
 		return { ok: true };
 	});
 }
@@ -58,7 +70,9 @@ export function registerMachines(app: TypeBoxFastifyInstance, c: () => Ctx, auth
 	app.get("/v1/machines", { preHandler: auth.device }, async () => ({ machines: c().summaries.allMachines() }));
 
 	app.delete("/v1/machines/:id", { schema: { params: IdParams }, preHandler: auth.device }, async (req) => {
-		if (!c().entities.revokeMachine(req.params.id)) throw new RelayError("not_found", "PC no encontrada");
+		if (!c().entities.revokeMachine(req.params.id, `device:${req.device!.id}`)) {
+			throw new RelayError("not_found", "PC no encontrada");
+		}
 		return { ok: true };
 	});
 

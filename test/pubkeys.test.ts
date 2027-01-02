@@ -13,8 +13,9 @@ import {
 	type TestRelay,
 } from "./helpers.js";
 
-// Clave pública P-256 plausible (SPKI en base64url). No se valida criptográficamente aquí: se valida la forma.
-const PUBKEY = `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE${"A1b2C3d4E5f6G7h8I9j0".repeat(5)}`;
+// Clave pública P-256 real (SPKI DER en base64url, del vector determinista e2e-vector.json).
+const PUBKEY =
+	"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EZic8I0iJHYpl1T5T2eHtlec81kPn5VBrAZt-WitzuQOyBwPfOUYzeg4buwJi16RUaNVkWYUbfnTvMqnXXG3w";
 
 let t: TestRelay;
 beforeAll(async () => {

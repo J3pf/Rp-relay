@@ -4,7 +4,7 @@ import { parseConfig, SINGLE_HOST_DEFAULT_DIRECT_PING_MS } from "../src/config.j
 import { cleanup, connectAgent, connectApp, pairDevice, pairMachine, startRelay, type TestRelay } from "./helpers.js";
 
 const FAKE_PUBKEY =
-	"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+	"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EZic8I0iJHYpl1T5T2eHtlec81kPn5VBrAZt-WitzuQOyBwPfOUYzeg4buwJi16RUaNVkWYUbfnTvMqnXXG3w";
 
 describe("Direct Mode P0 fixes (Rp-relay)", () => {
 	describe("single-host directPingMs default", () => {

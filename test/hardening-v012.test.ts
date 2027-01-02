@@ -25,7 +25,8 @@ import {
 	type TestRelay,
 } from "./helpers.js";
 
-const PUBKEY = `MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE${"A1b2C3d4E5f6G7h8I9j0".repeat(5)}`;
+const PUBKEY =
+	"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE7EZic8I0iJHYpl1T5T2eHtlec81kPn5VBrAZt-WitzuQOyBwPfOUYzeg4buwJi16RUaNVkWYUbfnTvMqnXXG3w";
 const SEALED_TITLE = {
 	s: 1 as const,
 	k: "AbCdEfGhIjKlMnOpQrStUv",

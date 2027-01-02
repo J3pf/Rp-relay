@@ -1,7 +1,17 @@
+import { validateHeaderName, validateHeaderValue } from "node:http";
 import type { HostTunnelHttpRes } from "@j3pf/rp-protocol";
+import { Type } from "@sinclair/typebox";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Ctx } from "../../context.js";
 import type { TypeBoxFastifyInstance } from "../server.js";
+
+const PreviewTokenParams = Type.Object({
+	token: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+});
+const PreviewWildcardParams = Type.Object({
+	token: Type.String({ pattern: "^[0-9a-f]{64}$" }),
+	"*": Type.Optional(Type.String({ maxLength: 4096 })),
+});
 
 const MAX_REQ_BODY_BYTES = 512 * 1024;
 const ALLOWED_HTTP_METHODS = new Set(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]);
@@ -131,9 +141,25 @@ function extractPreviewCookie(cookieHeader: string | string[] | undefined): stri
 	return match?.[1] ?? null;
 }
 
-function buildPreviewSessionCookie(token: string, req: FastifyRequest): string {
+function trySetHeader(reply: FastifyReply, key: string, value: string): void {
+	try {
+		validateHeaderName(key);
+		validateHeaderValue(key, value);
+		reply.header(key, value);
+	} catch {
+		// Ignore invalid upstream header name or value
+	}
+}
+
+function buildPreviewSessionCookie(token: string, expiresAt: number, req: FastifyRequest): string {
 	const isHttps = req.protocol === "https";
-	return `${PREVIEW_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=900${isHttps ? "; Secure" : ""}`;
+	const maxAge = Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
+	return `${PREVIEW_COOKIE_NAME}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${isHttps ? "; Secure" : ""}`;
+}
+
+function buildClearPreviewSessionCookie(req: FastifyRequest): string {
+	const isHttps = req.protocol === "https";
+	return `${PREVIEW_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${isHttps ? "; Secure" : ""}`;
 }
 
 type ReadRawBodyResult = { ok: true; body?: Buffer } | { ok: false; reason: "too_large" | "aborted" };
@@ -172,7 +198,7 @@ async function proxyPreviewRequest(
 	c: () => Ctx,
 	token: string,
 	targetPath: string,
-	opts: { setCookie: boolean; rewriteLocations: boolean; bodyOverride?: unknown },
+	opts: { setCookie: boolean; rewriteLocations: boolean; clearCookieOnNotFound?: boolean; bodyOverride?: unknown },
 ) {
 	if (isServiceWorkerRequest(req)) {
 		return reply
@@ -189,6 +215,9 @@ async function proxyPreviewRequest(
 	}
 	const check = c().preview.validate(token);
 	if (!check.ok) {
+		if (opts.clearCookieOnNotFound && check.status === 404) {
+			reply.header("Set-Cookie", buildClearPreviewSessionCookie(req));
+		}
 		return reply
 			.code(check.status)
 			.header("X-Robots-Tag", "noindex, nofollow")
@@ -250,11 +279,19 @@ async function proxyPreviewRequest(
 	}
 
 	const payload = res.d as HostTunnelHttpRes & { bodyBuffer?: Buffer };
+	const rawStatus = payload.status;
+	const validUpstreamStatus =
+		typeof rawStatus === "number" && Number.isInteger(rawStatus) && rawStatus >= 200 && rawStatus <= 599
+			? rawStatus
+			: null;
 	if (payload.error && !payload.bodyBase64 && !payload.bodyBuffer) {
 		return reply
-			.code(payload.status || 502)
+			.code(validUpstreamStatus ?? 502)
 			.type("text/plain; charset=utf-8")
 			.send(payload.error);
+	}
+	if (typeof rawStatus === "number" && validUpstreamStatus === null) {
+		return reply.code(502).type("text/plain; charset=utf-8").send("Bad Gateway");
 	}
 
 	for (const [rawKey, rawVal] of Object.entries(payload.headers ?? {})) {
@@ -262,19 +299,13 @@ async function proxyPreviewRequest(
 		if (STRIP_RES_HEADERS.has(key) || key.startsWith("access-control-allow-")) continue;
 		if (key === "location") {
 			const loc = rawVal.trim();
-			if (!loc || loc.startsWith("//") || loc.startsWith("/\\") || loc.startsWith("\\")) continue;
-			if (opts.rewriteLocations) {
-				if (loc.startsWith("/")) {
-					reply.header("location", `/preview/${token}${loc}`);
-					continue;
-				}
-			} else if (!loc.startsWith("/")) {
+			if (!loc.startsWith("/") || loc.startsWith("//") || loc.startsWith("/\\")) {
 				continue;
 			}
-			reply.header("location", loc);
+			trySetHeader(reply, "location", opts.rewriteLocations ? `/preview/${token}${loc}` : loc);
 			continue;
 		}
-		reply.header(key, rawVal);
+		trySetHeader(reply, key, rawVal);
 	}
 
 	// Re-assert relay security headers last so proxied responses can never overwrite them.
@@ -284,12 +315,12 @@ async function proxyPreviewRequest(
 		.header("Referrer-Policy", "no-referrer")
 		.header("Cross-Origin-Resource-Policy", "same-origin");
 	if (opts.setCookie) {
-		reply.header("Set-Cookie", buildPreviewSessionCookie(token, req));
+		reply.header("Set-Cookie", buildPreviewSessionCookie(token, check.session.expiresAt, req));
 	}
 
 	const bodyBuf =
 		payload.bodyBuffer ?? (payload.bodyBase64 ? Buffer.from(payload.bodyBase64, "base64") : Buffer.alloc(0));
-	return reply.code(payload.status || 200).send(bodyBuf);
+	return reply.code(validUpstreamStatus ?? 200).send(bodyBuf);
 }
 
 /**
@@ -340,6 +371,9 @@ export async function tryHandlePreviewFallback(
 		// Validate the preview token before buffering any request body to avoid unauthenticated memory consumption.
 		const check = c().preview.validate(token);
 		if (!check.ok) {
+			if (check.status === 404) {
+				reply.header("Set-Cookie", buildClearPreviewSessionCookie(req));
+			}
 			await reply
 				.code(check.status)
 				.header("X-Robots-Tag", "noindex, nofollow")
@@ -369,7 +403,12 @@ export async function tryHandlePreviewFallback(
 		}
 	}
 
-	await proxyPreviewRequest(req, reply, c, token, rawUrl, { setCookie: false, rewriteLocations: false, bodyOverride });
+	await proxyPreviewRequest(req, reply, c, token, rawUrl, {
+		setCookie: false,
+		rewriteLocations: false,
+		clearCookieOnNotFound: true,
+		bodyOverride,
+	});
 	return true;
 }
 
@@ -389,7 +428,7 @@ export function registerPreview(app: TypeBoxFastifyInstance, c: () => Ctx): void
 			return proxyPreviewRequest(req, reply, c, token, targetPath, { setCookie: true, rewriteLocations: true });
 		};
 
-		scope.all("/preview/:token", handler);
-		scope.all("/preview/:token/*", handler);
+		scope.all("/preview/:token", { schema: { params: PreviewTokenParams } }, handler);
+		scope.all("/preview/:token/*", { schema: { params: PreviewWildcardParams } }, handler);
 	});
 }

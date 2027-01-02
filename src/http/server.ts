@@ -108,7 +108,7 @@ export async function buildHttp(o: BuildHttpOptions): Promise<TypeBoxFastifyInst
 		log.error({ err: e.message }, "error no controlado en HTTP");
 		return reply.code(500).send({ error: { code: "internal", message: "error interno" } });
 	});
-	app.setNotFoundHandler(async (req, reply) => {
+	app.setNotFoundHandler({ preHandler: app.rateLimit() }, async (req, reply) => {
 		if (await tryHandlePreviewFallback(req, reply, c)) return;
 		return reply.code(404).send({ error: { code: "not_found", message: "ruta no encontrada" } });
 	});

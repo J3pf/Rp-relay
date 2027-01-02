@@ -1,7 +1,17 @@
 import { isIP } from "node:net";
 
 const LOOPBACK_IPV4_RE = /^127\.(?:\d{1,3}\.){2}\d{1,3}$/;
-const PROXY_HEADERS = ["x-forwarded-for", "forwarded", "x-real-ip", "cf-connecting-ip", "true-client-ip"] as const;
+const PROXY_HEADERS = [
+	"x-forwarded-for",
+	"x-forwarded-host",
+	"x-forwarded-proto",
+	"forwarded",
+	"x-real-ip",
+	"cf-connecting-ip",
+	"cf-ray",
+	"true-client-ip",
+	"via",
+] as const;
 
 export function normalizeIp(ip: string): string {
 	const trimmed = ip.trim();

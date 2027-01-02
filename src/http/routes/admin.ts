@@ -25,16 +25,23 @@ export function registerAdmin(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 		}
 		return adminToken;
 	};
-	const failedAttempts = new Map<string, { count: number; resetAt: number }>();
+	let failedAttempts: { count: number; resetAt: number } | null = null;
 	const guard = async (req: FastifyRequest) => {
-		if (hasProxyHeaders(req.headers)) throw new RelayError("unauthorized", "no disponible a través de proxy");
 		const remote = req.raw?.socket?.remoteAddress;
-		if (!isLoopbackAddress(remote))
+		if (hasProxyHeaders(req.headers)) {
+			c().log.warn({ audit: "admin.auth_failed", reason: "proxy_header", url: req.url, remote }, "admin auth rejected");
+			throw new RelayError("unauthorized", "no disponible a través de proxy");
+		}
+		if (!isLoopbackAddress(remote)) {
+			c().log.warn({ audit: "admin.auth_failed", reason: "non_loopback", url: req.url, remote }, "admin auth rejected");
 			throw new RelayError("unauthorized", "acceso administrativo restringido a loopback");
-		const ipKey = remote ?? "local";
+		}
 		const now = Date.now();
-		const entry = failedAttempts.get(ipKey);
-		if (entry && entry.resetAt > now && entry.count >= 10) {
+		if (failedAttempts && failedAttempts.resetAt > now && failedAttempts.count >= 10) {
+			c().log.warn(
+				{ audit: "admin.auth_rate_limited", url: req.url, remote, attempts: failedAttempts.count },
+				"admin auth rate limited",
+			);
 			throw new RelayError("rate_limited", "demasiados intentos fallidos de administración");
 		}
 		const given = bearer(req.headers.authorization);
@@ -43,12 +50,15 @@ export function registerAdmin(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 			tok = load(true);
 		}
 		if (!tok || !given || !safeEqual(tok, given)) {
-			const cur = entry && entry.resetAt > now ? entry.count + 1 : 1;
-			if (failedAttempts.size >= 100 && !failedAttempts.has(ipKey)) failedAttempts.clear();
-			failedAttempts.set(ipKey, { count: cur, resetAt: now + MINUTE });
+			const count = failedAttempts && failedAttempts.resetAt > now ? failedAttempts.count + 1 : 1;
+			failedAttempts = { count, resetAt: now + MINUTE };
+			c().log.warn(
+				{ audit: "admin.auth_failed", reason: "invalid_token", url: req.url, remote, attempts: count },
+				"admin auth failed",
+			);
 			throw new RelayError("unauthorized", "token de administración inválido");
 		}
-		failedAttempts.delete(ipKey);
+		failedAttempts = null;
 	};
 
 	app.get("/admin/status", { preHandler: guard }, async () => {
@@ -66,21 +76,31 @@ export function registerAdmin(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 
 	app.post(
 		"/admin/push-test",
-		{ schema: { body: Type.Object({ deviceId: Type.Optional(Type.String()) }) }, preHandler: guard },
-		async (req) => ({ results: await c().dispatcher.test(req.body.deviceId) }),
+		{
+			schema: { body: Type.Object({ deviceId: Type.Optional(Type.String({ minLength: 1, maxLength: 64 })) }) },
+			preHandler: guard,
+		},
+		async (req) => {
+			c().log.info({ audit: "admin.push_test", deviceId: req.body.deviceId ?? null }, "admin push test");
+			return { results: await c().dispatcher.test(req.body.deviceId) };
+		},
 	);
 
 	app.post(
 		"/admin/revoke",
 		{
 			schema: {
-				body: Type.Object({ kind: Type.Union([Type.Literal("device"), Type.Literal("machine")]), id: Type.String() }),
+				body: Type.Object({
+					kind: Type.Union([Type.Literal("device"), Type.Literal("machine")]),
+					id: Type.String({ minLength: 1, maxLength: 64 }),
+				}),
 			},
 			preHandler: guard,
 		},
 		async (req) => {
 			const b = req.body;
-			const ok = b.kind === "device" ? c().entities.revokeDevice(b.id) : c().entities.revokeMachine(b.id);
+			const ok =
+				b.kind === "device" ? c().entities.revokeDevice(b.id, "admin") : c().entities.revokeMachine(b.id, "admin");
 			if (!ok) throw new RelayError("not_found", "no encontrado o ya revocado");
 			return { ok: true };
 		},
@@ -90,10 +110,10 @@ export function registerAdmin(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 		"/admin/machines/:id",
 		{
 			schema: {
-				params: Type.Object({ id: Type.String() }),
+				params: Type.Object({ id: Type.String({ minLength: 1, maxLength: 64 }) }),
 				body: Type.Object({
-					name: Type.Optional(Type.String()),
-					context: Type.Optional(Type.String()),
+					name: Type.Optional(Type.String({ minLength: 1, maxLength: 80 })),
+					context: Type.Optional(Type.String({ minLength: 1, maxLength: 40 })),
 					color: Type.Optional(Type.String({ pattern: "^#[0-9A-Fa-f]{6}$" })),
 				}),
 			},
@@ -101,6 +121,7 @@ export function registerAdmin(app: TypeBoxFastifyInstance, c: () => Ctx): void {
 		},
 		async (req) => {
 			if (!c().entities.patchMachine(req.params.id, req.body)) throw new RelayError("not_found", "PC no encontrada");
+			c().log.info({ audit: "admin.machine_patched", machineId: req.params.id }, "admin patched machine");
 			return { ok: true };
 		},
 	);

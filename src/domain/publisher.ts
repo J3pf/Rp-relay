@@ -110,6 +110,58 @@ export class Publisher {
 		}
 	}
 
+	/** Broadcasts all non-archived agents of a machine in a single batched `agents.update` frame. */
+	machineAgents(machineId: string): void {
+		const { repos, hub, summaries } = this.c();
+		const m = repos.machines.get(machineId);
+		if (!m || m.revoked_at) return;
+		const rows = repos.agents.byMachine(machineId);
+		if (rows.length === 0) return;
+
+		const openByAgent = repos.prompts.countOpenByAgent();
+		const upsert = rows.map((row) => summaries.agent(row, m, openByAgent));
+		hub.broadcastApps(envelope("agents.update", { upsert, remove: [] }), { mode: "foreground" });
+
+		if (!hub.hasApps({ mode: "direct" })) {
+			if (this.lastDirectCriticalSig.size > 0 || this.pendingDirectCosmetic.size > 0) {
+				this.clearDirectState();
+			}
+			return;
+		}
+
+		const directCriticalUpsert: AgentSummary[] = [];
+		let queuedCosmetic = false;
+		const hasScreenOnDirect = hub.hasApps({ mode: "direct", screenOn: true });
+		for (const s of upsert) {
+			const directSummary = toDirectAgentSummary(s);
+			const criticalSig = directCriticalSig(s);
+			const cosmeticSig = directCosmeticSig(s, directSummary);
+			if (this.lastDirectCriticalSig.get(s.agentId) !== criticalSig) {
+				setBounded(this.lastDirectCriticalSig, s.agentId, criticalSig);
+				setBounded(this.lastDirectCosmeticSig, s.agentId, cosmeticSig);
+				this.pendingDirectCosmetic.delete(s.agentId);
+				directCriticalUpsert.push(directSummary);
+			} else if (this.lastDirectCosmeticSig.get(s.agentId) !== cosmeticSig) {
+				if (!hasScreenOnDirect) {
+					this.dropPendingCosmetic();
+				} else {
+					this.pendingDirectCosmetic.add(s.agentId);
+					queuedCosmetic = true;
+				}
+			}
+		}
+		if (this.pendingDirectCosmetic.size === 0 && this.cosmeticTimer) {
+			clearTimeout(this.cosmeticTimer);
+			this.cosmeticTimer = undefined;
+		} else if (queuedCosmetic && !this.cosmeticTimer) {
+			this.cosmeticTimer = setTimeout(() => this.flushDirectCosmetic(), this.directCosmeticMs);
+			this.cosmeticTimer.unref();
+		}
+		if (directCriticalUpsert.length > 0) {
+			hub.broadcastApps(envelope("agents.update", { upsert: directCriticalUpsert, remove: [] }), { mode: "direct" });
+		}
+	}
+
 	flushDirectCosmetic(): void {
 		if (this.cosmeticTimer) {
 			clearTimeout(this.cosmeticTimer);
