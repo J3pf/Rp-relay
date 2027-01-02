@@ -241,12 +241,17 @@ describe("4R Push Hardening: C-04 & W-19 (opaque sealed fallback pre-strip + sin
 		const row = t.relay.ctx.repos.prompts.get(p.promptId)!;
 
 		const getSpy = vi.spyOn(t.relay.ctx.repos.prompts, "get");
+		const parseSpy = vi.spyOn(
+			t.relay.ctx.dispatcher as unknown as { readPromptPushData: (id: string) => unknown },
+			"readPromptPushData",
+		);
 		t.relay.ctx.dispatcher.promptOpened(row);
 		await t.relay.ctx.dispatcher.drain(2_000);
 
 		expect(t.fcm.sent.filter((m) => m.data.k === "prompt")).toHaveLength(4);
-		// Must read prompt row at most once during fanOutInner (not 2 * 4 = 8 times)
-		expect(getSpy).toHaveBeenCalledTimes(1);
+		// Must parse prompt payload only once during fanOutInner; each deliver() does one lightweight state re-check
+		expect(parseSpy).toHaveBeenCalledTimes(1);
+		expect(getSpy).toHaveBeenCalledTimes(5);
 		agent.client.close();
 	});
 });

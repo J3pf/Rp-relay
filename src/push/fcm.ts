@@ -10,6 +10,7 @@ export interface FcmMessage {
 /** Abstracción del envío FCM; inyectable en tests (`FcmSender`). */
 export interface FcmSender {
 	send(msg: FcmMessage): Promise<void>;
+	close?(): Promise<void> | void;
 }
 
 export class FcmError extends Error {
@@ -63,12 +64,34 @@ export async function runFcmSend(fn: () => Promise<unknown>, timeoutMs = FCM_TIM
 	}
 }
 
+interface FirebaseServiceAccount {
+	project_id?: string;
+	[key: string]: unknown;
+}
+
+interface FirebaseApp {
+	name: string;
+	delete?(): Promise<void> | void;
+}
+
+interface FirebaseMessaging {
+	send(msg: FcmMessage): Promise<unknown>;
+}
+
+interface FirebaseAdminModule {
+	apps?: Array<FirebaseApp | null | undefined>;
+	credential: { cert(serviceAccount: FirebaseServiceAccount): unknown };
+	initializeApp(options: { credential: unknown }, name: string): FirebaseApp;
+	messaging(app: FirebaseApp): FirebaseMessaging;
+	default?: FirebaseAdminModule;
+}
+
 /** Envío real con `firebase-admin` (dependencia opcional, FCM HTTP v1). */
 export async function createFirebaseSender(serviceAccountFile: string, log: Logger): Promise<FcmSender> {
-	const sa = JSON.parse(readFileSync(serviceAccountFile, "utf8"));
-	let admin: any;
+	const sa = JSON.parse(readFileSync(serviceAccountFile, "utf8")) as FirebaseServiceAccount;
+	let admin: FirebaseAdminModule;
 	try {
-		admin = await import("firebase-admin");
+		admin = (await import("firebase-admin")) as unknown as FirebaseAdminModule;
 	} catch (e) {
 		throw new Error(
 			`firebase-admin no está instalado (${(e as Error).message}); instálalo o quita "fcm" de la configuración`,
@@ -76,10 +99,11 @@ export async function createFirebaseSender(serviceAccountFile: string, log: Logg
 	}
 	const mod = admin.default ?? admin;
 	const appName = `rp-relay-${sa.project_id ?? "default"}`;
-	const existing = Array.isArray(mod.apps) ? mod.apps.find((a: any) => a?.name === appName) : undefined;
+	const existing = Array.isArray(mod.apps) ? mod.apps.find((a) => a?.name === appName) : undefined;
 	const app = existing ?? mod.initializeApp({ credential: mod.credential.cert(sa) }, appName);
 	const messaging = mod.messaging(app);
 	log.info({ project: sa.project_id }, "FCM habilitado");
+	let closed = false;
 	return {
 		async send(msg) {
 			await runFcmSend(
@@ -91,6 +115,11 @@ export async function createFirebaseSender(serviceAccountFile: string, log: Logg
 					}),
 				FCM_TIMEOUT_MS,
 			);
+		},
+		async close() {
+			if (closed) return;
+			closed = true;
+			await app.delete?.();
 		},
 	};
 }

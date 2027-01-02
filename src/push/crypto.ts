@@ -12,6 +12,7 @@ export interface EncryptedPush {
 
 export function encryptPush(key: Buffer, body: unknown, nonce: Buffer = randomBytes(12)): EncryptedPush {
 	if (key.length !== 32) throw new Error("la clave de push debe tener 32 bytes");
+	if (nonce.length !== 12) throw new Error("el nonce de push debe tener 12 bytes");
 	const cipher = createCipheriv("aes-256-gcm", key, nonce);
 	cipher.setAAD(PUSH_AAD);
 	const plaintext = typeof body === "string" ? body : JSON.stringify(body);

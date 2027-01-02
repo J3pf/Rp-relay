@@ -462,6 +462,7 @@ describe("canal APNs", () => {
 			collapseId: p.promptId,
 			pushType: "alert",
 			priority: 10,
+			expiration: expect.any(Number),
 		});
 		const body = JSON.parse(decryptPush(dev.pushKey, { n: msg.payload.n as string, c: msg.payload.c as string }));
 		expect(body).toMatchObject({ promptId: p.promptId, title: p.title, message: p.message, agentId: agent.agentId });

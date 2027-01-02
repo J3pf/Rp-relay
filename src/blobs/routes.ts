@@ -7,6 +7,10 @@ import { AGENT_MEDIA_MIMES, BLOB_ID_RE, sanitizeMime } from "./store.js";
 
 const AGENT_MEDIA_PREFIX = "agent_media:";
 const MACHINE_UPLOAD_PREFIX = "machine:";
+const BlobUploadHeaders = Type.Object({
+	"x-rp-blob-scope": Type.Optional(Type.String({ maxLength: 64 })),
+	"x-rp-agent-id": Type.Optional(Type.String({ maxLength: 256 })),
+});
 
 function headerString(v: string | string[] | undefined): string {
 	if (typeof v === "string") return v.trim();
@@ -18,6 +22,7 @@ export function registerBlobRoutes(app: TypeBoxFastifyInstance, c: () => Ctx, au
 	app.post(
 		"/v1/blobs",
 		{
+			schema: { headers: BlobUploadHeaders },
 			preHandler: auth.deviceOrMachine,
 			config: { rateLimit: { max: 60, timeWindow: "1 minute" } },
 		},
@@ -38,7 +43,7 @@ export function registerBlobRoutes(app: TypeBoxFastifyInstance, c: () => Ctx, au
 					throw new RelayError("bad_request", "falta la cabecera X-Rp-Agent-Id");
 				}
 				const agent = c().repos.agents.get(agentId);
-				if (!agent || agent.machine_id !== req.machine.id) {
+				if (!agent || agent.machine_id !== req.machine.id || agent.archived_at !== null) {
 					throw new RelayError("not_found", "agente no encontrado");
 				}
 				if (agent.redacted === 1) {

@@ -62,7 +62,7 @@ export function registerMesh(app: TypeBoxFastifyInstance, c: () => Ctx, auth: Ht
 			let before: number | undefined;
 			if (req.query.before !== undefined) {
 				const beforeNum = Number(req.query.before);
-				if (Number.isNaN(beforeNum) || beforeNum <= 0) {
+				if (!Number.isFinite(beforeNum) || beforeNum <= 0) {
 					throw new RelayError("bad_request", "before debe ser un timestamp numérico válido");
 				}
 				before = beforeNum;

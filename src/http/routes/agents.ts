@@ -44,11 +44,14 @@ export function registerAgents(app: TypeBoxFastifyInstance, c: () => Ctx, auth: 
 
 	app.get(
 		"/v1/prompts",
-		{ schema: { querystring: Type.Object({ state: Type.Optional(Type.String()) }) }, preHandler: auth.device },
+		{
+			schema: { querystring: Type.Object({ state: Type.Optional(Type.String({ maxLength: 128 })) }) },
+			preHandler: auth.device,
+		},
 		async (req) => {
 			const { repos, summaries } = c();
 			const states = (req.query.state ?? "open").split(",").map((s) => s.trim());
-			const valid = states.filter((s): s is PromptState => validateSchema(PromptState, s).ok);
+			const valid = [...new Set(states.filter((s): s is PromptState => validateSchema(PromptState, s).ok))];
 			if (valid.length === 0) throw new RelayError("bad_request", "state inválido");
 			const viewer = { deviceId: req.device!.id, enc1: Boolean(req.device!.pubkey) };
 			return { prompts: summaries.prompts(repos.prompts.list(valid), viewer) };

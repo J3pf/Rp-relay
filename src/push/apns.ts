@@ -12,6 +12,7 @@ export interface ApnsMessage {
 		collapseId: string;
 		pushType: string;
 		priority: 10 | 5;
+		expiration?: number;
 	};
 }
 
@@ -198,7 +199,7 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 			};
 			let req: ApnsHttp2Stream;
 			try {
-				req = session.request({
+				const reqHeaders: Record<string, string> = {
 					":method": "POST",
 					":path": `/3/device/${encodeURIComponent(msg.token)}`,
 					authorization: `bearer ${token}`,
@@ -207,7 +208,11 @@ export function createApnsSender(config: ApnsConfig, options: ApnsSenderOptions 
 					"apns-collapse-id": fitApnsCollapseId(msg.headers.collapseId),
 					"apns-push-type": msg.headers.pushType,
 					"apns-priority": String(msg.headers.priority),
-				});
+				};
+				if (msg.headers.expiration !== undefined) {
+					reqHeaders["apns-expiration"] = String(Math.max(0, Math.floor(msg.headers.expiration)));
+				}
+				req = session.request(reqHeaders);
 			} catch (err) {
 				evictSession(authority, session, true);
 				reject(err as Error);
